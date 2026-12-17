@@ -15,7 +15,8 @@ ALTERNATES = (
 )
 ICON_SIZES = {
     'iphone': [('20', (2, 3)), ('29', (2, 3)), ('40', (2, 3)), ('60', (2, 3))],
-    'ipad': [('20', (1, 2)), ('29', (1, 2)), ('40', (1, 2)), ('76', (1, 2)), ('83.5', (2,))],
+    # iOS 15+ does not support the legacy 76pt iPad @1x home-screen icon.
+    'ipad': [('20', (1, 2)), ('29', (1, 2)), ('40', (1, 2)), ('76', (2,)), ('83.5', (2,))],
     'ios-marketing': [('1024', (1,))],
 }
 
@@ -54,6 +55,8 @@ def prepare_branding(root):
     catalog = app / 'CQAppIcon.xcassets'
     iconset = catalog / 'AppIcon.appiconset'
     iconset.mkdir(parents=True, exist_ok=True)
+    # Remove the obsolete generated asset on repeated invocations as well.
+    (iconset / 'CQ-ipad-76@1x.png').unlink(missing_ok=True)
     info = {'version': 1, 'author': 'xcode'}
     (catalog / 'Contents.json').write_text(json.dumps({'info': info}, indent=2) + '\n')
     sizes = {}
