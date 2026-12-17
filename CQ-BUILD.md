@@ -1,0 +1,61 @@
+# CQ iOS 云端构建
+
+CQ 是独立、非官方的 Telegram 开源客户端。上游代码及许可证保留，禁止冒用 Telegram 官方证书或品牌。
+
+| 设置 | 值 |
+|---|---|
+| 应用显示名称 | CQ |
+| Bundle ID | `je.cq.tg` |
+| 独立 URL scheme | `cq` |
+| Xcode / Bazel | 读取 `versions.json` |
+| GitHub runner | `xcode-27` (Apple Silicon) |
+
+## 手机操作
+
+在 GitHub 仓库的 Actions → CQ iOS Cloud Build → Run workflow（master 分支）选择：
+
+- preflight：检查 Xcode、配置及源码，不需要 Apple 签名或 Telegram API 凭据。
+- simulator：完整模拟器编译，使用无效的占位 API 凭据，仅供编译检查。生成的模拟器 IPA **不能安装在 iPhone**。
+- testflight：在所有独立品牌、签名和 App Store Connect 配置就绪后，编译并上传签名 IPA 至 App Store Connect。仅 master 可执行。不会自动提交 App Store 审核或公开发布 IPA。
+
+初次编译可能耗时很久或超过标准 runner 的可用磁盘空间/内存；请先运行 preflight，再运行 simulator。当前构建需要真实 GitHub Actions 验证。
+
+## Apple Developer 和 Telegram 准备
+
+1. 在 [Telegram API](https://my.telegram.org/apps) 申请自己的 API ID / API Hash；不要用官方 API ID 或示例 ID 登录。
+2. 在 [Certificates, Identifiers & Profiles](https://developer.apple.com/account/resources/identifiers/list) 注册明确的 App ID：`je.cq.tg`，启用 Push Notifications、App Groups；创建 app group `group.je.cq.tg`。
+3. 注册以下扩展的 App ID，并依据真实 entitlement 配置其能力及 App Group。为主 app 和各扩展生成 App Store Distribution provisioning profile（不是 Development、企业或 Ad Hoc）。
+4. 创建/导出 Apple Distribution 证书及对应私钥的 P12；若没有 Mac，可以在可信环境中创建 CSR/密钥，或使用现有的证书私钥。勿使用共享的网上签名服务。
+5. 在 [App Store Connect](https://appstoreconnect.apple.com/apps) 创建 CQ 应用（Bundle ID `je.cq.tg`），记录数字 Apple ID；创建最小权限的适用 App Store Connect API Key。
+6. 在 GitHub Settings → Environments 创建 `cq-signing`，部署分支限制为 master；只在这个 environment 中添加 Secrets。仓库是公开的，绝不能把证书、配置、profile、P8 或密码提交到仓库或发在聊天里。对所有可修改 CI 的人员限制权限，审查源码和上游依赖再签名。
+7. 分发前替换官方主图标及所有备用图标、确认品牌和隐私提示均独立，确认 Telegram API 条款、GPL 许可证与 App Store 审核要求。完成后才设置 environment variable `CQ_RELEASE_BRANDING_READY=true`。
+
+### GitHub Environment Secrets
+
+| 名称 | 内容 |
+|---|---|
+| CQ_API_ID | 自己的 Telegram API ID |
+| CQ_API_HASH | 自己的 Telegram API Hash |
+| CQ_TEAM_ID | 10 位 Apple Team ID |
+| CQ_APPSTORE_ID | App Store Connect 数字 Apple ID（不是 Bundle ID） |
+| CQ_CERT_P12_B64 | Apple Distribution P12 的 Base64 |
+| CQ_CERT_PASSWORD | 对应 P12 密码 |
+| CQ_ASC_KEY_ID | App Store Connect API Key ID |
+| CQ_ASC_ISSUER_ID | App Store Connect Issuer ID |
+| CQ_ASC_PRIVATE_KEY | 原始 P8 文本（完整含头尾） |
+
+| Profile secret（各自文件 Base64） | App ID |
+|---|---|
+| CQ_PROFILE_MAIN | je.cq.tg |
+| CQ_PROFILE_SHARE | je.cq.tg.Share |
+| CQ_PROFILE_NOTIFICATION_CONTENT | je.cq.tg.NotificationContent |
+| CQ_PROFILE_NOTIFICATION_SERVICE | je.cq.tg.NotificationService |
+| CQ_PROFILE_INTENTS | je.cq.tg.SiriIntents |
+| CQ_PROFILE_WIDGET | je.cq.tg.Widget |
+| CQ_PROFILE_BROADCAST_UPLOAD | je.cq.tg.BroadcastUpload |
+
+每个 profile 的 Base64 单独存储，以降低超出 GitHub secret 长度限制的概率。当前不嵌入 Watch 或 WidgetRuntime 扩展（需要额外的 profile）。不公开上传签名 IPA，TestFlight 由 Apple 分发。签名模式的配置、证书与描述文件仅写入临时目录或临时钥匙串；任务结束清理。不使用含证书或 API 配置的 Actions cache。
+
+## 当前范围
+
+已修改显示名称及构建用 Bundle ID，增加手动 cloud build、独立配置生成、profile 验证及 TestFlight 上传步骤。上游的 Swift target / 可执行文件名仍为 Telegram（保持构建兼容性），不影响 iOS 主屏幕显示名与 Bundle ID。主图标、备用图标、App 内文案及功能二改需后续独立品牌设计；签名分发默认由品牌检查阻止。Apple 账号付费本身不等于已准备好签名证书、profiles 或 API 权限。

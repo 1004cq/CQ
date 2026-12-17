@@ -1,0 +1,176 @@
+name: CQ iOS Cloud Build
+
+on:
+  workflow_dispatch:
+    inputs:
+      mode:
+        description: "Preflight checks, simulator build, or signed TestFlight upload"
+        required: true
+        default: preflight
+        type: choice
+        options:
+          - preflight
+          - simulator
+          - testflight
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cq-ios-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  verify:
+    if: inputs.mode != 'testflight'
+    runs-on: xcode-27
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select pinned Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')"
+          path="/Applications/Xcode_$version.app/Contents/Developer"
+          test -d "$path" || { echo "::error::Required Xcode $version is unavailable"; exit 1; }
+          sudo xcode-select -s "$path"
+          xcodebuild -version
+          test "$(uname -m)" = arm64
+          df -h .
+      - name: Verify brand and configuration
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 build-system/CQ/prepare.py simulator --config "$RUNNER_TEMP/cq-config.json"
+          python3 -m py_compile build-system/Make/Make.py build-system/CQ/prepare.py
+          grep -A1 'CFBundleDisplayName' Telegram/BUILD | grep -q '<string>CQ</string>'
+          echo "CQ preflight succeeded; bundle ID je.cq.tg."
+      - name: Download pinned submodules
+        if: inputs.mode == 'simulator'
+        run: |
+          git submodule sync --recursive
+          git submodule update --init --recursive --jobs 4
+      - name: Build simulator (no Apple credentials)
+        if: inputs.mode == 'simulator'
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -u build-system/Make/Make.py --cacheDir "$RUNNER_TEMP/cq-cache" \
+            build --configurationPath "$RUNNER_TEMP/cq-config.json" \
+            --xcodeManagedCodesigning --disableProvisioningProfiles \
+            --buildNumber "$((100000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))" \
+            --configuration debug_sim_arm64
+          test -f bazel-bin/Telegram/Telegram.ipa
+          mkdir -p "$RUNNER_TEMP/cq-output"
+          cp bazel-bin/Telegram/Telegram.ipa "$RUNNER_TEMP/cq-output/CQ-simulator.ipa"
+      - name: Save simulator artifact (not installable on iPhone)
+        if: inputs.mode == 'simulator'
+        uses: actions/upload-artifact@v4
+        with:
+          name: CQ-simulator
+          path: ${{ runner.temp }}/cq-output/CQ-simulator.ipa
+          if-no-files-found: error
+          retention-days: 3
+
+  testflight:
+    if: inputs.mode == 'testflight' && github.ref == 'refs/heads/master'
+    runs-on: xcode-27
+    timeout-minutes: 180
+    environment: cq-signing
+    steps:
+      - name: Check distribution readiness
+        env:
+          BRANDING_READY: ${{ vars.CQ_RELEASE_BRANDING_READY }}
+        run: |
+          test "$BRANDING_READY" = true || { echo "::error::Replace upstream app and alternate icons, review CQ branding, then set CQ_RELEASE_BRANDING_READY=true"; exit 1; }
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Select pinned Xcode
+        shell: bash
+        run: |
+          set -euo pipefail
+          version="$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')"
+          path="/Applications/Xcode_$version.app/Contents/Developer"
+          test -d "$path" || { echo "::error::Required Xcode $version is unavailable"; exit 1; }
+          sudo xcode-select -s "$path"
+          xcodebuild -version
+          test "$(uname -m)" = arm64
+          df -h .
+      - name: Download pinned submodules
+        run: |
+          git submodule sync --recursive
+          git submodule update --init --recursive --jobs 4
+      - name: Prepare app configuration and App Store profiles
+        env:
+          CQ_API_ID: ${{ secrets.CQ_API_ID }}
+          CQ_API_HASH: ${{ secrets.CQ_API_HASH }}
+          CQ_TEAM_ID: ${{ secrets.CQ_TEAM_ID }}
+          CQ_APPSTORE_ID: ${{ secrets.CQ_APPSTORE_ID }}
+          CQ_PROFILE_MAIN: ${{ secrets.CQ_PROFILE_MAIN }}
+          CQ_PROFILE_SHARE: ${{ secrets.CQ_PROFILE_SHARE }}
+          CQ_PROFILE_NOTIFICATION_CONTENT: ${{ secrets.CQ_PROFILE_NOTIFICATION_CONTENT }}
+          CQ_PROFILE_NOTIFICATION_SERVICE: ${{ secrets.CQ_PROFILE_NOTIFICATION_SERVICE }}
+          CQ_PROFILE_INTENTS: ${{ secrets.CQ_PROFILE_INTENTS }}
+          CQ_PROFILE_WIDGET: ${{ secrets.CQ_PROFILE_WIDGET }}
+          CQ_PROFILE_BROADCAST_UPLOAD: ${{ secrets.CQ_PROFILE_BROADCAST_UPLOAD }}
+        run: python3 build-system/CQ/prepare.py testflight --config "$RUNNER_TEMP/cq-config.json" --signing-dir "$RUNNER_TEMP/cq-signing"
+      - name: Import Apple Distribution identity
+        shell: bash
+        env:
+          CQ_CERT_P12_B64: ${{ secrets.CQ_CERT_P12_B64 }}
+          CQ_CERT_PASSWORD: ${{ secrets.CQ_CERT_PASSWORD }}
+        run: |
+          set -euo pipefail
+          test -n "$CQ_CERT_P12_B64" || { echo "::error::Missing CQ_CERT_P12_B64"; exit 1; }
+          umask 077
+          keychain="$RUNNER_TEMP/cq-signing.keychain-db"
+          pass="$(openssl rand -hex 32)"
+          printf '%s' "$CQ_CERT_P12_B64" | base64 -D > "$RUNNER_TEMP/cq-signing.p12"
+          security create-keychain -p "$pass" "$keychain"
+          security set-keychain-settings -lut 21600 "$keychain"
+          security unlock-keychain -p "$pass" "$keychain"
+          security import "$RUNNER_TEMP/cq-signing.p12" -k "$keychain" -P "$CQ_CERT_PASSWORD" -T /usr/bin/codesign -T /usr/bin/security
+          security set-key-partition-list -S apple-tool:,apple:,codesign: -s -k "$pass" "$keychain" >/dev/null
+          security list-keychains -d user -s "$keychain"
+          security find-identity -v -p codesigning "$keychain" | grep -q 'Apple Distribution'
+          rm -f "$RUNNER_TEMP/cq-signing.p12"
+      - name: Compile signed device IPA
+        shell: bash
+        run: |
+          set -euo pipefail
+          python3 -u build-system/Make/Make.py --cacheDir "$RUNNER_TEMP/cq-cache" \
+            build --configurationPath "$RUNNER_TEMP/cq-config.json" \
+            --codesigningInformationPath "$RUNNER_TEMP/cq-signing" \
+            --buildNumber "$((100000 + GITHUB_RUN_NUMBER * 100 + GITHUB_RUN_ATTEMPT))" \
+            --configuration release_arm64
+          mkdir -p "$RUNNER_TEMP/cq-output"
+          cp bazel-bin/Telegram/Telegram.ipa "$RUNNER_TEMP/cq-output/CQ.ipa"
+          unzip -q "$RUNNER_TEMP/cq-output/CQ.ipa" -d "$RUNNER_TEMP/cq-verify"
+          app="$RUNNER_TEMP/cq-verify/Payload/Telegram.app"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = je.cq.tg
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$app/Info.plist")" = CQ
+          codesign --verify --deep --strict "$app"
+      - name: Upload to App Store Connect (TestFlight)
+        shell: bash
+        env:
+          CQ_ASC_KEY_ID: ${{ secrets.CQ_ASC_KEY_ID }}
+          CQ_ASC_ISSUER_ID: ${{ secrets.CQ_ASC_ISSUER_ID }}
+          CQ_ASC_PRIVATE_KEY: ${{ secrets.CQ_ASC_PRIVATE_KEY }}
+        run: |
+          set -euo pipefail
+          test -n "$CQ_ASC_PRIVATE_KEY" && test -n "$CQ_ASC_ISSUER_ID"
+          [[ "$CQ_ASC_KEY_ID" =~ ^[A-Za-z0-9]+$ ]]
+          umask 077
+          mkdir -p "$HOME/.appstoreconnect/private_keys"
+          printf '%s\n' "$CQ_ASC_PRIVATE_KEY" > "$HOME/.appstoreconnect/private_keys/AuthKey_$CQ_ASC_KEY_ID.p8"
+          xcrun altool --upload-app -t ios -f "$RUNNER_TEMP/cq-output/CQ.ipa" --apiKey "$CQ_ASC_KEY_ID" --apiIssuer "$CQ_ASC_ISSUER_ID"
+      - name: Remove signing material
+        if: always()
+        shell: bash
+        run: |
+          security delete-keychain "$RUNNER_TEMP/cq-signing.keychain-db" 2>/dev/null || true
+          rm -rf "$RUNNER_TEMP/cq-signing" "$RUNNER_TEMP/cq-config.json" "$RUNNER_TEMP/cq-signing.p12" "$RUNNER_TEMP/cq-verify" "$RUNNER_TEMP/cq-output" "$HOME/.appstoreconnect/private_keys" build-input/configuration-repository build-input/configuration-repository-workdir
