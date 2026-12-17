@@ -1,0 +1,83 @@
+# CQ's optional, manually started Codemagic CI build.
+# No Apple signing credentials, Telegram API credentials, or publishing are used.
+# Use a personal account's free Mac mini M2 allowance; do not enable paid billing.
+workflows:
+  cq-simulator:
+    name: CQ - Simulator verification (not for iPhone installation)
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: "27.1"
+      vars:
+        CM_RECURSIVE_SUBMODULE_INIT: "false"
+    scripts:
+      - name: Verify pinned Xcode and architecture
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          version="$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')"
+          actual="$(xcodebuild -version | head -n 1)"
+          test "$actual" = "Xcode $version" || { echo "Required Xcode $version; found $actual"; exit 1; }
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          df -h .
+      - name: Validate CQ brand and both asset catalog platforms
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          mkdir -p "$HOME/.cq-ci"
+          python3 build-system/CQ/prepare.py simulator --config "$HOME/.cq-ci/config.json"
+          python3 -m py_compile build-system/Make/Make.py build-system/CQ/prepare.py build-system/CQ/branding.py
+          for platform in iphoneos iphonesimulator; do
+            output="$HOME/.cq-ci/icon-check-$platform"
+            mkdir -p "$output"
+            xcrun actool --compile "$output" \
+              --platform "$platform" --minimum-deployment-target 15.0 \
+              --errors --warnings --notices --compress-pngs \
+              --target-device iphone --target-device ipad --app-icon AppIcon \
+              --output-partial-info-plist "$output/Info.plist" \
+              Telegram/Telegram-iOS/CQAppIcon.xcassets
+            test -s "$output/Assets.car"
+          done
+          grep -A1 'CFBundleDisplayName' Telegram/BUILD | grep -q '<string>CQ</string>'
+          echo "CQ preflight succeeded; bundle ID je.cq.tg."
+      - name: Download pinned submodules
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          git submodule sync --recursive
+          git submodule update --init --recursive --jobs 4
+      - name: Compile full arm64 simulator app using Bazel
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]]
+          python3 -u build-system/Make/Make.py --cacheDir "$HOME/.cq-ci/bazel-cache" \
+            build --configurationPath "$HOME/.cq-ci/config.json" \
+            --xcodeManagedCodesigning --disableProvisioningProfiles \
+            --buildNumber "$((200000 + BUILD_NUMBER))" \
+            --configuration debug_sim_arm64
+          test -f bazel-bin/Telegram/Telegram.ipa
+      - name: Verify and collect simulator artifact
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          mkdir -p build/artifacts
+          cp bazel-bin/Telegram/Telegram.ipa build/artifacts/CQ-simulator.ipa
+          python3 - <<'PY'
+          import plistlib
+          import re
+          import zipfile
+          with zipfile.ZipFile("build/artifacts/CQ-simulator.ipa") as archive:
+              names = [name for name in archive.namelist()
+                       if re.fullmatch(r"Payload/[^/]+\.app/Info\.plist", name)]
+              if len(names) != 1:
+                  raise SystemExit("Expected exactly one top-level application bundle")
+              info = plistlib.loads(archive.read(names[0]))
+              assert info["CFBundleIdentifier"] == "je.cq.tg", "Unexpected bundle ID"
+              assert info["CFBundleDisplayName"] == "CQ", "Unexpected display name"
+              assert "iPhoneSimulator" in info.get("CFBundleSupportedPlatforms", []), "Expected simulator platform"
+          print("CQ simulator artifact verified. This is NOT a signed device IPA and cannot be installed on iPhone.")
+          PY
+    artifacts:
+      - build/artifacts/CQ-simulator.ipa
