@@ -315,6 +315,13 @@ filegroup(
 )
 
 filegroup(
+    name = "CQAppIcon",
+    srcs = glob([
+        "Telegram-iOS/CQAppIcon.xcassets/**/*",
+    ], exclude = ["Telegram-iOS/CQAppIcon.xcassets/**/.*"]),
+)
+
+filegroup(
     name = "DefaultAppIcon",
     srcs = glob([
         "Telegram-iOS/DefaultAppIcon.xcassets/**/*",
@@ -2049,7 +2056,7 @@ ios_application(
         ":RequiredDeviceCapabilitiesPlist",
         ":UrlTypesInfoPlist",
     ],
-    app_icons = [ ":{}_icon".format(name) for name in composer_icon_folders ],
+    app_icons = [":CQAppIcon"],
     alternate_icons = [
         ":{}".format(name) for name in alternate_icon_folders
     ],
