@@ -28,7 +28,7 @@ CQ 是独立、非官方的 Telegram 开源客户端。上游代码及许可证�
 4. 创建/导出 Apple Distribution 证书及对应私钥的 P12；若没有 Mac，可以在可信环境中创建 CSR/密钥，或使用现有的证书私钥。勿使用共享的网上签名服务。
 5. 在 [App Store Connect](https://appstoreconnect.apple.com/apps) 创建 CQ 应用（Bundle ID `je.cq.tg`），记录数字 Apple ID；创建最小权限的适用 App Store Connect API Key。
 6. 在 GitHub Settings → Environments 创建 `cq-signing`，部署分支限制为 master；只在这个 environment 中添加 Secrets。仓库是公开的，绝不能把证书、配置、profile、P8 或密码提交到仓库或发在聊天里。对所有可修改 CI 的人员限制权限，审查源码和上游依赖再签名。
-7. 分发前替换官方主图标及所有备用图标、确认品牌和隐私提示均独立，确认 Telegram API 条款、GPL 许可证与 App Store 审核要求。完成后才设置 environment variable `CQ_RELEASE_BRANDING_READY=true`。
+7. CQ 构建会从已提交的自定义 PNG 生成主图标并替换所有备用图标。先执行 preflight 并检查模拟器中的实际图标、确认 App 内品牌和隐私提示均独立、确认 Telegram API 条款、GPL 许可证与 App Store 审核要求。完成后才设置 environment variable `CQ_RELEASE_BRANDING_READY=true`。
 
 ### GitHub Environment Secrets
 
@@ -58,4 +58,4 @@ CQ 是独立、非官方的 Telegram 开源客户端。上游代码及许可证�
 
 ## 当前范围
 
-已修改显示名称及构建用 Bundle ID，增加手动 cloud build、独立配置生成、profile 验证及 TestFlight 上传步骤。上游的 Swift target / 可执行文件名仍为 Telegram（保持构建兼容性），不影响 iOS 主屏幕显示名与 Bundle ID。主图标、备用图标、App 内文案及功能二改需后续独立品牌设计；签名分发默认由品牌检查阻止。Apple 账号付费本身不等于已准备好签名证书、profiles 或 API 权限。
+已修改显示名称及构建用 Bundle ID，增加手动 cloud build、独立配置生成、profile 验证及 TestFlight 上传步骤。上游的 Swift target / 可执行文件名仍为 Telegram（保持构建兼容性），不影响 iOS 主屏幕显示名与 Bundle ID。主图标采用用户提供的 `build-system/CQ/CQ-AppIcon.png`（1024×1024，不含透明通道）；`prepare.py` 调用 `branding.py` 生成独立的 `CQAppIcon.xcassets`，并按原尺寸统一替换备用图标与旧图标资源。在 macOS 云端 preflight 中使用 actool 校验实际图标目录。App 内文案及功能二改需后续独立品牌设计；签名分发仍默认由品牌检查阻止。Apple 账号付费本身不等于已准备好签名证书、profiles 或 API 权限。
