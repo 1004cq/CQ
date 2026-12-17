@@ -20,6 +20,18 @@ CQ 是独立、非官方的 Telegram 开源客户端。上游代码及许可证�
 
 初次编译可能耗时很久或超过标准 runner 的可用磁盘空间/内存；请先运行 preflight，再运行 simulator。当前构建需要真实 GitHub Actions 验证。
 
+## Codemagic 免费备选构建
+
+仓库根目录的 `codemagic.yaml` 增加手动 `cq-simulator` 流程：个人账户的 Mac mini M2，Xcode 27.1，最多 120 分钟。它不配置自动触发、付费功能、Apple 签名或真实 Telegram 凭据。
+
+1. 在 [Codemagic](https://codemagic.io/) 注册或登录个人账户，保持免费方案，不添加付款方式。
+2. Add application → HTTPS/SSH → Public repository，填入 `https://github.com/1004cq/CQ.git`。无需安装 GitHub App 或提供 GitHub token。
+3. 选择 iOS（原生）/ YAML配置，完成应用的添加。Start new build → `master` → `cq-simulator`。
+4. 构建会检查固定 Xcode 版本、CQ 图标在真机和模拟器的平台兼容性，然后完整下载依赖并通过 Bazel 编译。成功后生成 `CQ-simulator.ipa`；模拟器版本不可以安装到真机。
+5. 2026-12-16 起个人账户的免费 Mac mini M2 额度为每月 250 分钟（以 Codemagic 账户显示的最新限额为准）。完整编译可能需要一小时以上，请先确认剩余额度；免费机器可能排队。
+
+原 GitHub Actions 签名分发流程保留。Codemagic 第一阶段只做无凭据编译；不要向 Codemagic 粘贴 GitHub secrets 或 Apple 私钥。成功完成模拟器验证、品牌与隐私审查后，再单独配置安全的真机签名与 TestFlight 流程。
+
 ## Apple Developer 和 Telegram 准备
 
 1. 在 [Telegram API](https://my.telegram.org/apps) 申请自己的 API ID / API Hash；不要用官方 API ID 或示例 ID 登录。
