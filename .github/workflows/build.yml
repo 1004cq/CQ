@@ -1,13 +1,12 @@
 name: CI
 
 on:
-  push:
-    branches: [ master ]
-
   workflow_dispatch:
 
 jobs:
   build:
+    # This upstream release workflow must never run for the CQ fork.
+    if: github.repository == 'TelegramMessenger/Telegram-iOS'
     runs-on: macos-13
 
     steps:
