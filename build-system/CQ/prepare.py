@@ -10,6 +10,8 @@ import plistlib
 import re
 import subprocess
 
+from branding import prepare_branding
+
 BUNDLE = "je.cq.tg"
 PROFILE_SUFFIXES = {
     "MAIN": "", "SHARE": ".Share", "NOTIFICATION_CONTENT": ".NotificationContent",
@@ -83,6 +85,7 @@ def main():
     args = parser.parse_args()
     args.config.parent.mkdir(parents=True, exist_ok=True)
     config = configuration(args.mode, args.config)
+    prepare_branding(pathlib.Path(__file__).resolve().parents[2])
     if args.mode == "testflight":
         if args.signing_dir is None:
             parser.error("--signing-dir is required for testflight")
