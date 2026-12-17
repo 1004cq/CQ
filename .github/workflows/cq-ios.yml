@@ -46,13 +46,17 @@ jobs:
           set -euo pipefail
           python3 build-system/CQ/prepare.py simulator --config "$RUNNER_TEMP/cq-config.json"
           python3 -m py_compile build-system/Make/Make.py build-system/CQ/prepare.py build-system/CQ/branding.py
-          mkdir -p "$RUNNER_TEMP/cq-icon-check"
-          xcrun actool --compile "$RUNNER_TEMP/cq-icon-check" \
-            --platform iphoneos --minimum-deployment-target 15.0 \
-            --target-device iphone --target-device ipad --app-icon AppIcon \
-            --output-partial-info-plist "$RUNNER_TEMP/cq-icon-check/Info.plist" \
-            Telegram/Telegram-iOS/CQAppIcon.xcassets
-          test -s "$RUNNER_TEMP/cq-icon-check/Assets.car"
+          for platform in iphoneos iphonesimulator; do
+            output="$RUNNER_TEMP/cq-icon-check-$platform"
+            mkdir -p "$output"
+            xcrun actool --compile "$output" \
+              --platform "$platform" --minimum-deployment-target 15.0 \
+              --errors --warnings --notices --compress-pngs \
+              --target-device iphone --target-device ipad --app-icon AppIcon \
+              --output-partial-info-plist "$output/Info.plist" \
+              Telegram/Telegram-iOS/CQAppIcon.xcassets
+            test -s "$output/Assets.car"
+          done
           grep -A1 'CFBundleDisplayName' Telegram/BUILD | grep -q '<string>CQ</string>'
           echo "CQ preflight succeeded; bundle ID je.cq.tg."
       - name: Download pinned submodules
