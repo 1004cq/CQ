@@ -3,6 +3,18 @@
 set -e
 set -x
 
+# Bazel genrules use a restricted PATH. macOS sysctl lives in /usr/sbin,
+# and Apple Silicon Homebrew tools (including ccache) live in /opt/homebrew/bin.
+# Retain Bazel's existing PATH, especially its pinned CMake directory.
+export PATH="$PATH:/usr/sbin:/sbin:/opt/homebrew/bin:/opt/homebrew/sbin"
+
+# Compute a positive, finite job count before invoking make. A failed sysctl
+# must not silently turn '-j$(sysctl ...)' into unbounded '-j'.
+BUILD_JOBS=$(/usr/sbin/sysctl -n hw.ncpu)
+case "$BUILD_JOBS" in
+  ''|*[!0-9]*|0) echo "Invalid CPU count: $BUILD_JOBS" >&2; exit 1 ;;
+esac
+
 ARCH="$1"
 
 SOURCE_DIR="$2"
@@ -23,7 +35,7 @@ cd "$BUILD_DIR"
 mkdir native-build
 cd native-build
 cmake -DTD_GENERATE_SOURCE_FILES=ON ../td
-cmake --build . -- -j$(sysctl -n hw.ncpu)
+cmake --build . -- -j${BUILD_JOBS}
 cd ..
 
 if [ "$ARCH" = "arm64" ]; then
@@ -54,4 +66,4 @@ echo "set(CMAKE_SYSTEM_PROCESSOR aarch64)" >> toolchain.cmake
 echo "set(CMAKE_C_COMPILER $(xcode-select -p)/Toolchains/XcodeDefault.xctoolchain/usr/bin/clang)" >> toolchain.cmake
 
 cmake -G"Unix Makefiles" -DCMAKE_TOOLCHAIN_FILE=toolchain.cmake -DCMAKE_OSX_SYSROOT=${IOS_SYSROOT[0]} ../td $options
-make tde2e -j$(sysctl -n hw.ncpu)
+make tde2e -j${BUILD_JOBS}
