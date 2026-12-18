@@ -207,7 +207,7 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
                 })
             case let .cqStableConnection(_, title, status):
                 // No editable list item, swipe action, server address or share callback.
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: status, sectionId: self.section, style: .blocks, action: arguments.openManagedConnection)
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: status, labelStyle: .detailText, sectionId: self.section, style: .blocks, action: arguments.openManagedConnection)
             case let .server(_, theme, strings, settings, active, status, editing, enabled):
                 return ProxySettingsServerItem(theme: theme, strings: strings, systemStyle: .glass, server: settings, activity: status.activity, active: active, color: enabled ? .accent : .secondary, label: status.text, labelAccent: status.textActive, editing: editing, sectionId: self.section, action: {
                     arguments.activateServer(settings)
@@ -240,7 +240,7 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
     entries.append(.addServer(theme, strings.SocksProxySetup_AddProxy, state.editing))
     let managedStatus = cqManagedConnectionSetupStatus(strings: strings)
     // This entry exists even if no user proxy has been saved or editing is active.
-    entries.append(.cqStableConnection(theme, cqManagedConnectionTitle(strings: strings), managedStatus))
+    entries.append(.cqStableConnection(theme, "CQ", managedStatus))
     var index = 0
     var existingServers = Set<ProxyServerSettings>()
     for server in proxySettings.servers {
