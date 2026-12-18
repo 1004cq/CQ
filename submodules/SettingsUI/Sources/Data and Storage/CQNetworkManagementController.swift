@@ -74,10 +74,32 @@ private struct CQNetworkManagementArguments {
     let openData: () -> Void
 }
 
-/// Reports the connection state from the active account's transport engine.
+/// Reports the account transport engine's state without requiring authorization.
 /// Proxy settings are shared upstream; this screen never changes them automatically.
 public func cqNetworkManagementController(context: AccountContext) -> ViewController {
-    let proxySettings = context.sharedContext.accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
+    return cqNetworkManagementController(
+        accountManager: context.sharedContext.accountManager,
+        sharedContext: context.sharedContext,
+        context: context,
+        network: context.account.network,
+        presentationData: context.sharedContext.currentPresentationData.with { $0 },
+        updatedPresentationData: context.sharedContext.presentationData,
+        openedFromProxyList: false
+    )
+}
+
+/// The login-time proxy sheet uses UnauthorizedAccount.network and the same
+/// account manager. An authorized AccountContext is needed only for data settings.
+func cqNetworkManagementController(
+    accountManager: AccountManager<TelegramAccountManagerTypes>,
+    sharedContext: SharedAccountContext,
+    context: AccountContext?,
+    network: Network,
+    presentationData: PresentationData,
+    updatedPresentationData: Signal<PresentationData, NoError>,
+    openedFromProxyList: Bool
+) -> ViewController {
+    let proxySettings = accountManager.sharedData(keys: [SharedDataKeys.proxySettings])
     |> map { sharedData -> ProxySettings in
         return sharedData.entries[SharedDataKeys.proxySettings]?.get(ProxySettings.self) ?? .defaultSettings
     }
@@ -85,7 +107,7 @@ public func cqNetworkManagementController(context: AccountContext) -> ViewContro
 
     // Only check an already enabled proxy, not inactive saved endpoints.
     // The existing proxy editor remains the explicit place to test all saved proxies.
-    let statusesContext = ProxyServersStatuses(network: context.account.network, servers: proxySettings
+    let statusesContext = ProxyServersStatuses(network: network, servers: proxySettings
     |> map { settings -> [ProxyServerSettings] in
         if settings.enabled, let server = settings.activeServer {
             return [server]
@@ -94,13 +116,20 @@ public func cqNetworkManagementController(context: AccountContext) -> ViewContro
     })
 
     var pushControllerImpl: ((ViewController) -> Void)?
+    var backToProxyList: (() -> Void)?
     let arguments = CQNetworkManagementArguments(openProxy: {
-        pushControllerImpl?(proxySettingsController(context: context))
+        if openedFromProxyList {
+            backToProxyList?()
+        } else {
+            pushControllerImpl?(proxySettingsController(accountManager: accountManager, sharedContext: sharedContext, context: context, network: network, mode: .default, presentationData: presentationData, updatedPresentationData: updatedPresentationData))
+        }
     }, openData: {
-        pushControllerImpl?(dataAndStorageController(context: context))
+        if let context {
+            pushControllerImpl?(dataAndStorageController(context: context))
+        }
     })
 
-    let signal = combineLatest(context.sharedContext.presentationData, proxySettings, statusesContext.statuses(), context.account.network.connectionStatus)
+    let signal = combineLatest(updatedPresentationData, proxySettings, statusesContext.statuses(), network.connectionStatus)
     |> map { presentationData, settings, statuses, connectionStatus -> (ItemListControllerState, (ItemListNodeState, Any)) in
         let strings = presentationData.strings
         let theme = presentationData.theme
@@ -159,7 +188,7 @@ public func cqNetworkManagementController(context: AccountContext) -> ViewContro
             configuredRoute = tr("未使用应用代理", "No app proxy")
         }
 
-        let entries: [CQNetworkManagementEntry] = [
+        var entries: [CQNetworkManagementEntry] = [
             .init(stableId: 0, section: 0, theme: theme, kind: .header, title: tr("实时连接", "LIVE CONNECTION")),
             .init(stableId: 1, section: 0, theme: theme, kind: .value, title: tr("状态", "Status"), value: status),
             .init(stableId: 2, section: 0, theme: theme, kind: .value, title: tr("当前路线", "Route"), value: route),
@@ -171,20 +200,27 @@ public func cqNetworkManagementController(context: AccountContext) -> ViewContro
             .init(stableId: 8, section: 1, theme: theme, kind: .managedSwitch, title: tr("自动稳定连接", "Automatic stability")),
             .init(stableId: 9, section: 1, theme: theme, kind: .note, title: tr("稳定连接是 CQ 自带的服务项目，无法删除或编辑、分享凭据。暂未接入凭据服务；可继续手动使用自己的代理。", "CQ Stable Connection is a built-in service entry. It cannot be deleted, edited or shared. The credential service is not connected yet; you can still use your own proxy.")),
             .init(stableId: 10, section: 2, theme: theme, kind: .header, title: tr("连接设置", "CONNECTION SETTINGS")),
-            .init(stableId: 11, section: 2, theme: theme, kind: .proxy, title: tr("代理设置", "Proxy settings"), value: ""),
-            .init(stableId: 12, section: 2, theme: theme, kind: .value, title: tr("通话代理", "Call proxy"), value: callProxy),
-            .init(stableId: 13, section: 2, theme: theme, kind: .note, title: tr("仅使用你选择的代理。代理服务运营者可能获取连接的 IP 地址、时间和流量信息；这不是系统 VPN。通话代理设置可在 SOCKS5 代理页管理。", "Only use proxies you trust. Proxy operators may see connection IP addresses, timing and traffic information. This is not a system VPN. Configure call proxy in the SOCKS5 proxy settings.")),
-            .init(stableId: 14, section: 3, theme: theme, kind: .header, title: tr("数据用量", "DATA USAGE")),
-            .init(stableId: 15, section: 3, theme: theme, kind: .data, title: tr("自动下载与流量", "Downloads and data"), value: "")
+            .init(stableId: 11, section: 2, theme: theme, kind: .proxy, title: openedFromProxyList ? tr("返回代理列表", "Back to proxy list") : tr("代理设置", "Proxy settings"), value: "")
         ]
+        if context != nil {
+            entries.append(.init(stableId: 12, section: 2, theme: theme, kind: .value, title: tr("通话代理", "Call proxy"), value: callProxy))
+        }
+        entries.append(.init(stableId: 13, section: 2, theme: theme, kind: .note, title: tr("仅使用你信任的代理。代理服务运营者可能获取连接的 IP 地址、时间和流量信息；这不是系统 VPN。", "Only use proxies you trust. Proxy operators may see connection IP addresses, timing and traffic information. This is not a system VPN.")))
+        if context != nil {
+            entries.append(.init(stableId: 14, section: 3, theme: theme, kind: .header, title: tr("数据用量", "DATA USAGE")))
+            entries.append(.init(stableId: 15, section: 3, theme: theme, kind: .data, title: tr("自动下载与流量", "Downloads and data"), value: ""))
+        }
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(cqNetworkManagementTitle(strings: strings)), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: strings.Common_Back), animateChanges: false)
         let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: entries, style: .blocks, animateChanges: false)
         return (controllerState, (listState, arguments))
     }
 
-    let controller = ItemListController(context: context, state: signal)
+    let controller = ItemListController(presentationData: ItemListPresentationData(presentationData), updatedPresentationData: updatedPresentationData |> map(ItemListPresentationData.init(_:)), state: signal, tabBarItem: nil)
     pushControllerImpl = { [weak controller] child in
         (controller?.navigationController as? NavigationController)?.pushViewController(child)
+    }
+    backToProxyList = { [weak controller] in
+        controller?.dismiss()
     }
     return controller
 }

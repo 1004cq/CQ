@@ -14,7 +14,7 @@ import UrlEscaping
 private final class ProxySettingsControllerArguments {
     let toggleEnabled: (Bool) -> Void
     let addNewServer: () -> Void
-    let openManagedConnection: (() -> Void)?
+    let openManagedConnection: () -> Void
     let activateServer: (ProxyServerSettings) -> Void
     let editServer: (ProxyServerSettings) -> Void
     let removeServer: (ProxyServerSettings) -> Void
@@ -22,7 +22,7 @@ private final class ProxySettingsControllerArguments {
     let toggleUseForCalls: (Bool) -> Void
     let shareProxyList: () -> Void
     
-    init(toggleEnabled: @escaping (Bool) -> Void, addNewServer: @escaping () -> Void, openManagedConnection: (() -> Void)?, activateServer: @escaping (ProxyServerSettings) -> Void, editServer: @escaping (ProxyServerSettings) -> Void, removeServer: @escaping (ProxyServerSettings) -> Void, setServerWithRevealedOptions: @escaping (ProxyServerSettings?, ProxyServerSettings?) -> Void, toggleUseForCalls: @escaping (Bool) -> Void, shareProxyList: @escaping () -> Void) {
+    init(toggleEnabled: @escaping (Bool) -> Void, addNewServer: @escaping () -> Void, openManagedConnection: @escaping () -> Void, activateServer: @escaping (ProxyServerSettings) -> Void, editServer: @escaping (ProxyServerSettings) -> Void, removeServer: @escaping (ProxyServerSettings) -> Void, setServerWithRevealedOptions: @escaping (ProxyServerSettings?, ProxyServerSettings?) -> Void, toggleUseForCalls: @escaping (Bool) -> Void, shareProxyList: @escaping () -> Void) {
         self.toggleEnabled = toggleEnabled
         self.addNewServer = addNewServer
         self.openManagedConnection = openManagedConnection
@@ -79,7 +79,7 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
     case serversHeader(PresentationTheme, String)
     case addServer(PresentationTheme, String, Bool)
     // Managed CQ service is a navigation row, never a saved/editable proxy.
-    case cqStableConnection(PresentationTheme, String, String, Bool)
+    case cqStableConnection(PresentationTheme, String, String)
     case server(Int, PresentationTheme, PresentationStrings, ProxyServerSettings, Bool, DisplayProxyServerStatus, ProxySettingsServerItemEditing, Bool)
     case shareProxyList(PresentationTheme, String)
     case useForCalls(PresentationTheme, String, Bool)
@@ -139,9 +139,9 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
                 } else {
                     return false
                 }
-            case let .cqStableConnection(lhsTheme, lhsTitle, lhsStatus, lhsEnabled):
-                if case let .cqStableConnection(rhsTheme, rhsTitle, rhsStatus, rhsEnabled) = rhs {
-                    return lhsTheme === rhsTheme && lhsTitle == rhsTitle && lhsStatus == rhsStatus && lhsEnabled == rhsEnabled
+            case let .cqStableConnection(lhsTheme, lhsTitle, lhsStatus):
+                if case let .cqStableConnection(rhsTheme, rhsTitle, rhsStatus) = rhs {
+                    return lhsTheme === rhsTheme && lhsTitle == rhsTitle && lhsStatus == rhsStatus
                 }
                 return false
             case let .server(lhsIndex, lhsTheme, lhsStrings, lhsSettings, lhsActive, lhsStatus, lhsEditing, lhsEnabled):
@@ -205,9 +205,9 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
                 return ProxySettingsActionItem(presentationData: presentationData, systemStyle: .glass, title: text, icon: .add, sectionId: self.section, editing: false, action: {
                     arguments.addNewServer()
                 })
-            case let .cqStableConnection(_, title, status, canOpen):
+            case let .cqStableConnection(_, title, status):
                 // No editable list item, swipe action, server address or share callback.
-                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: status, sectionId: self.section, style: .blocks, disclosureStyle: canOpen ? .arrow : .none, action: arguments.openManagedConnection)
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: status, sectionId: self.section, style: .blocks, action: arguments.openManagedConnection)
             case let .server(_, theme, strings, settings, active, status, editing, enabled):
                 return ProxySettingsServerItem(theme: theme, strings: strings, systemStyle: .glass, server: settings, activity: status.activity, active: active, color: enabled ? .accent : .secondary, label: status.text, labelAccent: status.textActive, editing: editing, sectionId: self.section, action: {
                     arguments.activateServer(settings)
@@ -232,16 +232,15 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
     }
 }
 
-private func proxySettingsControllerEntries(theme: PresentationTheme, strings: PresentationStrings, state: ProxySettingsControllerState, proxySettings: ProxySettings, statuses: [ProxyServerSettings: ProxyServerStatus], connectionStatus: ConnectionStatus, canOpenManagedConnection: Bool) -> [ProxySettingsControllerEntry] {
+private func proxySettingsControllerEntries(theme: PresentationTheme, strings: PresentationStrings, state: ProxySettingsControllerState, proxySettings: ProxySettings, statuses: [ProxyServerSettings: ProxyServerStatus], connectionStatus: ConnectionStatus) -> [ProxySettingsControllerEntry] {
     var entries: [ProxySettingsControllerEntry] = []
 
     entries.append(.enabled(theme, strings.ChatSettings_ConnectionType_UseProxy, proxySettings.enabled, proxySettings.servers.isEmpty))
     entries.append(.serversHeader(theme, strings.SocksProxySetup_SavedProxies))
     entries.append(.addServer(theme, strings.SocksProxySetup_AddProxy, state.editing))
-    let zh = strings.baseLanguageCode.lowercased().hasPrefix("zh")
-    let managedStatus = canOpenManagedConnection ? cqManagedConnectionSetupStatus(strings: strings) : (zh ? "登录后管理" : "Manage after login")
+    let managedStatus = cqManagedConnectionSetupStatus(strings: strings)
     // This entry exists even if no user proxy has been saved or editing is active.
-    entries.append(.cqStableConnection(theme, cqManagedConnectionTitle(strings: strings), managedStatus, canOpenManagedConnection))
+    entries.append(.cqStableConnection(theme, cqManagedConnectionTitle(strings: strings), managedStatus))
     var index = 0
     var existingServers = Set<ProxyServerSettings>()
     for server in proxySettings.servers {
@@ -361,12 +360,18 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
         }).start()
     }, addNewServer: {
         pushControllerImpl?(proxyServerSettingsController(sharedContext: sharedContext, presentationData: presentationData, updatedPresentationData: updatedPresentationData, accountManager: accountManager, network: network, currentSettings: nil))
-    }, openManagedConnection: context.map { accountContext in
-        return {
-            if let push = pushControllerImpl {
-                push(cqNetworkManagementController(context: accountContext))
-            }
-        }
+    }, openManagedConnection: {
+        // Login-time modal has a live UnauthorizedAccount.network and shared
+        // settings even without an authorized AccountContext.
+        pushControllerImpl?(cqNetworkManagementController(
+            accountManager: accountManager,
+            sharedContext: sharedContext,
+            context: context,
+            network: network,
+            presentationData: presentationData,
+            updatedPresentationData: updatedPresentationData,
+            openedFromProxyList: true
+        ))
     }, activateServer: { server in
         let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
             var current = current
@@ -460,7 +465,7 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
         }
         
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(presentationData.strings.SocksProxySetup_Title), leftNavigationButton: leftNavigationButton, rightNavigationButton: rightNavigationButton, backNavigationButton: ItemListBackButton(title: presentationData.strings.Common_Back))
-        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: proxySettingsControllerEntries(theme: presentationData.theme, strings: presentationData.strings, state: state, proxySettings: proxySettings, statuses: statuses, connectionStatus: connectionStatus, canOpenManagedConnection: context != nil), style: .blocks, ensureVisibleItemTag: focusOnItemTag)
+        let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: proxySettingsControllerEntries(theme: presentationData.theme, strings: presentationData.strings, state: state, proxySettings: proxySettings, statuses: statuses, connectionStatus: connectionStatus), style: .blocks, ensureVisibleItemTag: focusOnItemTag)
         
         return (controllerState, (listState, arguments))
     }

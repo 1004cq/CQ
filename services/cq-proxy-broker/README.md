@@ -27,6 +27,12 @@ compiled into an IPA, recorded in a Git repository, or returned by this API.
    with server-side challenge, assertion verification and replay prevention),
    checks entitlement and applies per-client/IP/global limits. The gateway must
    not accept a client-supplied installation ID as proof of authenticity.
+   This gateway must be reachable **before Telegram sign-in**, including when
+   the primary Telegram transport cannot connect; it must not require a
+   Telegram phone number, session, authentication code or account. The app
+   sends an attested installation request only after the user enables CQ
+   Stable Connection. The eventual endpoint hostname must be configured by
+   CQ's operator, not guessed or hard-coded before deployment.
 2. The gateway calls the private issuer with its **server-only** bearer token
    and an opaque verified installation ID; the gateway relays a short-lived
    lease over TLS with caching disabled. Never put the issuer token in the app.

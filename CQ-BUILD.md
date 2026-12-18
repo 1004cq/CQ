@@ -90,3 +90,9 @@ CQ 是独立、非官方的 Telegram 开源客户端。上游代码及许可证�
 - 在实际模拟器录制首次启动的帧，按 `AGENTS.md` 运行 `tools/animation_sheet.py` 审核；检查 logo、明暗模式、大字、完整免责声明、两个隐私链接和进入手机号登录页。当前只有静态源代码检查，不能将动画称为已通过运行验证。
 - [CQ 隐私说明](CQ-PRIVACY.md) 和 [GPLv2 许可证](LICENSE) 已补充。Telegram iOS 的官方许可为 GPL v2 或后续版本，上游和第三方许可保留。隐私说明不宣称全面安全审计；内部测试前核对继承的 SDK、数据流、Apple 隐私申报和服务条款，之后才能设置品牌就绪变量。
 - TestFlight 仅内部测试；不要将 CQ 或其素材冒充 Telegram 官方。App Store Connect 的产品描述也应突出 CQ 是接入 Telegram API 的非官方第三方客户端。
+
+## CQ login-time network management review
+
+- Fresh install: open the welcome screen's Proxy & Stable Connection button; confirm the same fixed entry in the proxy list reached after a login timeout.
+- Select the fixed entry before Telegram authorization; verify live transport status, disabled managed-service activation while no production provisioner is configured, and the back-to-proxy-list action. Test editing/sharing user-owned proxies independently.
+- Record simulator UI frames for both paths and inspect small phones, iPad and large accessibility text. No publication until the production credential gateway, server adapter, actual route switching, and signed device tests are reviewed.
