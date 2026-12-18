@@ -21,6 +21,19 @@ workflows:
           test "$(uname -m)" = arm64
           xcodebuild -version
           df -h .
+      - name: Verify TDLib command-line tools
+        script: |
+          set -euo pipefail
+          # Match the system and Homebrew paths restored by build-td-bazel.sh.
+          tools_path="/bin:/usr/bin:/usr/local/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/opt/homebrew/sbin"
+          jobs="$(env PATH="$tools_path" sysctl -n hw.ncpu)"
+          [[ "$jobs" =~ ^[1-9][0-9]*$ ]]
+          if ! env PATH="$tools_path" ccache --version; then
+            echo "Installing ccache for TDLib."
+            brew install ccache
+            env PATH="$tools_path" ccache --version
+          fi
+          echo "TDLib tools verified; CPU count $jobs."
       - name: Validate CQ brand and both asset catalog platforms
         script: |
           set -euo pipefail
