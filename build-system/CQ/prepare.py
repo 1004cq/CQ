@@ -3,6 +3,7 @@
 import argparse
 import base64
 import datetime
+import hashlib
 import json
 import os
 import pathlib
@@ -22,7 +23,7 @@ PROFILE_SUFFIXES = {
 def required(name):
     value = os.environ.get(name, "").strip()
     if not value:
-        raise SystemExit(f"Missing GitHub secret: {name}")
+        raise SystemExit(f"Missing required environment variable: {name}")
     return value
 
 def matches(name, pattern):
@@ -51,30 +52,79 @@ def configuration(mode, target):
     target.chmod(0o600)
     return config
 
-def profiles(config, signing):
+def decode_profile(path):
+    result = subprocess.run(["security", "cms", "-D", "-i", str(path)], capture_output=True, check=True)
+    return plistlib.loads(result.stdout)
+
+
+def validate_profile(profile, config, suffix, key):
+    entitlements = profile["Entitlements"]
+    if entitlements.get("application-identifier") != config["team_id"] + "." + BUNDLE + suffix:
+        raise SystemExit(f"{key} does not match the CQ bundle or team")
+    if entitlements.get("get-task-allow") or profile.get("ProvisionedDevices") or profile.get("ProvisionsAllDevices"):
+        raise SystemExit(f"{key} must be an App Store distribution profile")
+    if profile["ExpirationDate"].replace(tzinfo=datetime.timezone.utc) <= datetime.datetime.now(datetime.timezone.utc):
+        raise SystemExit(f"{key} is expired")
+    if not suffix and (entitlements.get("aps-environment") != "production" or
+                       "group." + BUNDLE not in entitlements.get("com.apple.security.application-groups", [])):
+        raise SystemExit(f"{key} needs production Push Notifications and group.{BUNDLE}")
+
+
+def select_codemagic_profiles(config, source_dir):
+    # Codemagic installs the signing certificate into its keychain and downloads
+    # profiles. Pick only unexpired App Store profiles for the exact CQ app IDs,
+    # and require one installed distribution identity common to all seven.
+    result = subprocess.run(["security", "find-identity", "-v", "-p", "codesigning"],
+                            capture_output=True, text=True, check=True)
+    identities = set(re.findall(r"^\s*\d+\)\s+([A-Fa-f0-9]{40})\s+\"Apple Distribution:", result.stdout, re.M))
+    identities = {fingerprint.upper() for fingerprint in identities}
+    if not identities:
+        raise SystemExit("No usable Apple Distribution identity in Codemagic's keychain")
+    expected = {config["team_id"] + "." + BUNDLE + suffix: name
+                for name, suffix in PROFILE_SUFFIXES.items()}
+    candidates = {name: [] for name in PROFILE_SUFFIXES}
+    for path in sorted(source_dir.glob("*.mobileprovision")):
+        profile = decode_profile(path)
+        name = expected.get(profile.get("Entitlements", {}).get("application-identifier"))
+        if name is None:
+            continue
+        try:
+            validate_profile(profile, config, PROFILE_SUFFIXES[name], name)
+        except SystemExit:
+            continue
+        supported = identities.intersection(
+            hashlib.sha1(cert).hexdigest().upper() for cert in profile.get("DeveloperCertificates", []))
+        if supported:
+            candidates[name].append((profile["ExpirationDate"], path, supported))
+    for fingerprint in sorted(identities):
+        selection = {}
+        for name, entries in candidates.items():
+            valid = [item for item in entries if fingerprint in item[2]]
+            if valid:
+                selection[name] = max(valid, key=lambda item: (item[0], str(item[1])))[1]
+        if len(selection) == len(PROFILE_SUFFIXES):
+            return selection
+    missing = [name for name, entries in candidates.items() if not entries]
+    raise SystemExit("Missing valid profiles: " + ", ".join(missing) if missing
+                     else "No single installed Apple Distribution identity covers all seven profiles")
+
+
+def profiles(config, signing, source_dir=None):
     dest = signing / "profiles"
     dest.mkdir(parents=True, exist_ok=True)
+    selected = select_codemagic_profiles(config, source_dir) if source_dir is not None else None
     for name, suffix in PROFILE_SUFFIXES.items():
         key = "CQ_PROFILE_" + name
         path = dest / (name + ".mobileprovision")
-        try:
-            path.write_bytes(base64.b64decode("".join(required(key).split()), validate=True))
-        except ValueError:
-            raise SystemExit(f"Invalid Base64 for {key}")
+        if selected is not None:
+            path.write_bytes(selected[name].read_bytes())
+        else:
+            try:
+                path.write_bytes(base64.b64decode("".join(required(key).split()), validate=True))
+            except ValueError:
+                raise SystemExit(f"Invalid Base64 for {key}")
         path.chmod(0o600)
-        # macOS verifies/decodes the CMS profile. Do not print its contents.
-        result = subprocess.run(["security", "cms", "-D", "-i", str(path)], capture_output=True, check=True)
-        profile = plistlib.loads(result.stdout)
-        entitlements = profile["Entitlements"]
-        if entitlements.get("application-identifier") != config["team_id"] + "." + BUNDLE + suffix:
-            raise SystemExit(f"{key} does not match the CQ bundle or team")
-        if entitlements.get("get-task-allow") or profile.get("ProvisionedDevices") or profile.get("ProvisionsAllDevices"):
-            raise SystemExit(f"{key} must be an App Store distribution profile")
-        if profile["ExpirationDate"].replace(tzinfo=datetime.timezone.utc) <= datetime.datetime.now(datetime.timezone.utc):
-            raise SystemExit(f"{key} is expired")
-        if not suffix and (entitlements.get("aps-environment") != "production" or
-                           "group." + BUNDLE not in entitlements.get("com.apple.security.application-groups", [])):
-            raise SystemExit(f"{key} needs production Push Notifications and group.{BUNDLE}")
+        validate_profile(decode_profile(path), config, suffix, key)
     print("Validated seven CQ App Store profiles.")
 
 def main():
@@ -82,6 +132,7 @@ def main():
     parser.add_argument("mode", choices=["simulator", "testflight"])
     parser.add_argument("--config", type=pathlib.Path, required=True)
     parser.add_argument("--signing-dir", type=pathlib.Path)
+    parser.add_argument("--profiles-dir", type=pathlib.Path, help="Codemagic-installed App Store profiles")
     args = parser.parse_args()
     args.config.parent.mkdir(parents=True, exist_ok=True)
     config = configuration(args.mode, args.config)
@@ -89,7 +140,7 @@ def main():
     if args.mode == "testflight":
         if args.signing_dir is None:
             parser.error("--signing-dir is required for testflight")
-        profiles(config, args.signing_dir)
+        profiles(config, args.signing_dir, args.profiles_dir)
     print("Prepared CQ configuration (bundle ID: " + BUNDLE + ").")
 
 if __name__ == "__main__":
