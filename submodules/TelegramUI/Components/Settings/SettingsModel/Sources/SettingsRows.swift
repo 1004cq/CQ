@@ -198,9 +198,8 @@ public func settingsSections(_ f: SettingsFacts) -> [(section: SettingsSection, 
     if f.walletAvailable {
         rows[.wallet] = [.wallet(showsBalance: (f.walletBalanceNano ?? 0) > settingsWalletBalanceThreshold)]
     }
-    if let proxy = f.proxy {
-        rows[.proxy] = [.proxy(proxy)]
-    }
+    // CQ always exposes network management, including when there are no saved proxies.
+    rows[.proxy] = [.proxy(f.proxy ?? .disabled)]
     rows[.apps] = f.bots.map(SettingsRow.bot)
 
     var shortcuts: [SettingsRow] = [.savedMessages, .recentCalls]
