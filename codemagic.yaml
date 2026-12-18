@@ -41,6 +41,32 @@ workflows:
           done
           grep -A1 'CFBundleDisplayName' Telegram/BUILD | grep -q '<string>CQ</string>'
           echo "CQ preflight succeeded; bundle ID je.cq.tg."
+      - name: Install and verify Apple Metal Toolchain
+        script: |
+          set -euo pipefail
+          # Codemagic's Xcode 27.1 image may omit this optional Apple component.
+          # Probe actual compilation; finding the xcrun stub alone is insufficient.
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          cat > "$scratch/probe.metal" <<'METAL'
+          #include <metal_stdlib>
+          using namespace metal;
+          kernel void cq_probe(device float *out [[buffer(0)]], uint index [[thread_position_in_grid]]) {
+              out[index] = 0.0f;
+          }
+          METAL
+          probe() {
+            xcrun --sdk iphonesimulator metal -c -target air64-apple-ios15.0-simulator \
+              -o "$scratch/probe.air" "$scratch/probe.metal"
+          }
+          if ! probe; then
+            echo "Installing the Metal Toolchain from Apple for the selected Xcode."
+            xcodebuild -downloadComponent metalToolchain
+            xcrun --kill-cache
+            probe
+          fi
+          test -s "$scratch/probe.air"
+          echo "Metal shader compilation verified."
       - name: Download pinned submodules
         script: |
           set -euo pipefail
