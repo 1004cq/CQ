@@ -357,6 +357,177 @@ workflows:
               "$CM_BUILD_DIR/build-input/configuration-repository" \
               "$CM_BUILD_DIR/build-input/configuration-repository-workdir"
 
+  cq-adhoc:
+    name: CQ - Private registered iPhone IPA (no TestFlight)
+    instance_type: mac_mini_m2
+    max_build_duration: 120
+    environment:
+      xcode: "27.1"
+      groups:
+        - cq-device
+        - cq-adhoc-device
+      ios_signing:
+        provisioning_profiles:
+          - cq-adhoc-main
+          - cq-adhoc-share
+          - cq-adhoc-notification-content
+          - cq-adhoc-notification-service
+          - cq-adhoc-siri
+          - cq-adhoc-widget
+          - cq-adhoc-broadcast
+        certificates:
+          - cq-codemagic-distribution
+      vars:
+        CM_RECURSIVE_SUBMODULE_INIT: "false"
+    scripts:
+      - name: Check private device testing credentials
+        script: |
+          set -euo pipefail
+          test "${CM_BRANCH:-}" = master || { echo "Private CQ device build requires master"; exit 1; }
+          for var in CQ_API_ID CQ_API_HASH CQ_TEAM_ID CQ_APPSTORE_ID CQ_ADHOC_DEVICE_SHA256; do
+            test -n "${!var:-}" || { echo "Missing private setting: $var"; exit 1; }
+          done
+      - name: Verify pinned Xcode and architecture
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          version="$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')"
+          actual="$(xcodebuild -version | head -n 1)"
+          test "$actual" = "Xcode $version" || { echo "Required Xcode $version; found $actual"; exit 1; }
+          test "$(uname -m)" = arm64
+          xcodebuild -version
+          df -h .
+      - name: Verify TDLib command-line tools
+        script: |
+          set -euo pipefail
+          # Match the system and Homebrew paths restored by build-td-bazel.sh.
+          tools_path="/bin:/usr/bin:/usr/local/bin:/usr/sbin:/sbin:/opt/homebrew/bin:/opt/homebrew/sbin"
+          jobs="$(env PATH="$tools_path" sysctl -n hw.ncpu)"
+          [[ "$jobs" =~ ^[1-9][0-9]*$ ]]
+          if ! env PATH="$tools_path" ccache --version; then
+            echo "Installing ccache for TDLib."
+            brew install ccache
+            env PATH="$tools_path" ccache --version
+          fi
+          echo "TDLib tools verified; CPU count $jobs."
+      - name: Validate CQ brand and both asset catalog platforms
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          umask 077
+          mkdir -p "$HOME/.cq-ci-device"
+          python3 build-system/CQ/prepare.py adhoc --config "$HOME/.cq-ci-device/config.json" \
+            --signing-dir "$HOME/.cq-ci-device/signing" \
+            --profiles-dir "$HOME/Library/MobileDevice/Provisioning Profiles"
+          python3 -m py_compile build-system/Make/Make.py build-system/CQ/prepare.py build-system/CQ/branding.py
+          # Syntax-only validation; the full Bazel build checks UIKit types and linkage.
+          xcrun swiftc -frontend -parse \
+            submodules/AuthorizationUI/Sources/CQWelcomeView.swift \
+            submodules/AuthorizationUI/Sources/AuthorizationSequenceSplashController.swift \
+            submodules/AuthorizationUI/Sources/AuthorizationSequencePhoneEntryController.swift \
+            submodules/AuthorizationUI/Sources/AuthorizationSequenceController.swift \
+            'submodules/SettingsUI/Sources/Data and Storage/CQNetworkManagementController.swift' \
+            submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift \
+            submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift \
+            'submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift'
+          python3 -m unittest discover -s build-system/CQ -p test_prepare.py
+          python3 -m unittest discover -s services/cq-proxy-broker
+          for platform in iphoneos iphonesimulator; do
+            output="$HOME/.cq-ci-device/icon-check-$platform"
+            mkdir -p "$output"
+            xcrun actool --compile "$output" \
+              --platform "$platform" --minimum-deployment-target 15.0 \
+              --errors --warnings --notices --compress-pngs \
+              --target-device iphone --target-device ipad --app-icon AppIcon \
+              --output-partial-info-plist "$output/Info.plist" \
+              Telegram/Telegram-iOS/CQAppIcon.xcassets
+            test -s "$output/Assets.car"
+          done
+          grep -A1 'CFBundleDisplayName' Telegram/BUILD | grep -q '<string>CQ</string>'
+          echo "CQ preflight succeeded; bundle ID je.cq.tg."
+      - name: Install and verify Apple Metal Toolchain
+        script: |
+          set -euo pipefail
+          # Codemagic's Xcode 27.1 image may omit this optional Apple component.
+          # Probe actual compilation; finding the xcrun stub alone is insufficient.
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          cat > "$scratch/probe.metal" <<'METAL'
+          #include <metal_stdlib>
+          using namespace metal;
+          kernel void cq_probe(device float *out [[buffer(0)]], uint index [[thread_position_in_grid]]) {
+              out[index] = 0.0f;
+          }
+          METAL
+          probe() {
+            xcrun --sdk iphoneos metal -c -target air64-apple-ios15.0 \
+              -o "$scratch/probe.air" "$scratch/probe.metal"
+          }
+          if ! probe; then
+            echo "Installing the Metal Toolchain from Apple for the selected Xcode."
+            xcodebuild -downloadComponent metalToolchain
+            xcrun --kill-cache
+            probe
+          fi
+          test -s "$scratch/probe.air"
+          echo "Metal shader compilation verified."
+      - name: Download pinned submodules
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          git submodule sync --recursive
+          git submodule update --init --recursive --jobs 4
+      - name: Compile signed arm64 device IPA using Bazel
+        script: |
+          set -euo pipefail
+          umask 077
+          cd "$CM_BUILD_DIR"
+          [[ "$BUILD_NUMBER" =~ ^[0-9]+$ ]]
+          # Credentials are consumed only through the private configuration file.
+          unset CQ_API_ID CQ_API_HASH
+          python3 -u build-system/Make/Make.py --cacheDir "$HOME/.cq-ci-device/bazel-cache" \
+            build --configurationPath "$HOME/.cq-ci-device/config.json" \
+            --codesigningInformationPath "$HOME/.cq-ci-device/signing" \
+            --buildNumber "$((300000 + BUILD_NUMBER))" \
+            --configuration release_arm64
+          test -s bazel-bin/Telegram/Telegram.ipa
+          cp bazel-bin/Telegram/Telegram.ipa "$HOME/.cq-ci-device/CQ.ipa"
+      - name: Verify identity, platform and signed application bundle
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          output="$HOME/.cq-ci-device"
+          mkdir -p "$output/verify"
+          unzip -q "$output/CQ.ipa" -d "$output/verify"
+          app="$output/verify/Payload/Telegram.app"
+          test -d "$app"
+          test -s "$app/embedded.mobileprovision"
+          test -s "$app/CQWelcomeLogo.png"
+          test -s "$app/CQ-LICENSE.txt"
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = je.cq.tg
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$app/Info.plist")" = CQ
+          test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
+          codesign --verify --deep --strict "$app"
+          echo "CQ signed iPhone IPA verified."
+      - name: Verify all embedded Ad Hoc profiles and stage private IPA
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          python3 build-system/CQ/verify_adhoc.py "$HOME/.cq-ci-device/verify/Payload/Telegram.app"
+          mkdir -p "$CM_BUILD_DIR/cq-private-artifacts"
+          cp "$HOME/.cq-ci-device/CQ.ipa" "$CM_BUILD_DIR/cq-private-artifacts/CQ.ipa"
+      # Only the verified device-bound IPA is an artifact. No public release,
+      # App Store Connect integration, external recipients or shared build cache.
+    artifacts:
+      - cq-private-artifacts/CQ.ipa
+    publishing:
+      scripts:
+        - name: Clean up CQ private build files
+          script: |
+            rm -rf "$HOME/.cq-ci-device" \
+              "$CM_BUILD_DIR/build-input/configuration-repository" \
+              "$CM_BUILD_DIR/build-input/configuration-repository-workdir"
+
   cq-signing-preflight:
     name: CQ - Verify real iPhone signing (no upload)
     instance_type: mac_mini_m2

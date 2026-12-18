@@ -96,3 +96,9 @@ CQ 是独立、非官方的 Telegram 开源客户端。上游代码及许可证�
 - Fresh install: open the welcome screen's Proxy & Stable Connection button; confirm the same fixed entry in the proxy list reached after a login timeout.
 - Select the fixed entry before Telegram authorization; verify live transport status, disabled managed-service activation while no production provisioner is configured, and the back-to-proxy-list action. Test editing/sharing user-owned proxies independently.
 - Record simulator UI frames for both paths and inspect small phones, iPad and large accessibility text. No publication until the production credential gateway, server adapter, actual route switching, and signed device tests are reviewed.
+
+## 私有 Ad Hoc 真机 IPA
+
+`cq-adhoc` 仅用于开发者本人已登记的 iPhone 测试，不上传 TestFlight 或 App Store，不解除正式发布门槛。
+使用同一 Apple Distribution 证书及单设备专用的七项 Ad Hoc 描述文件（引用名 `cq-adhoc-*`）；在 Codemagic 的私有 `cq-adhoc-device` 组中配置 Secret `CQ_ADHOC_DEVICE_SHA256`（登记 UDID 转为大写并去掉首尾空白后计算 SHA-256）。不要把 UDID、凭据、profile 或 IPA 放进公开仓库。
+工作流使用免费 M2，手动 master 启动，最多 120 分钟。签名时以及 IPA 解包后验证七项 profile 的 Bundle ID、Team ID、有效期、分发类型、主应用推送和 App Group 权限，并确保每一项仅包含该设备。仅在所有签名验证通过后将 `CQ.ipa` 作为 Codemagic 产物；不发送公共链接或外部通知。私有测试不代表自动稳定连接已部署，也不等同于公开发布审核。
