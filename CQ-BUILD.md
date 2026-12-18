@@ -30,7 +30,18 @@ CQ 是独立、非官方的 Telegram 开源客户端。上游代码及许可证�
 4. 构建会检查固定 Xcode 版本、CQ 图标在真机和模拟器的平台兼容性，然后完整下载依赖并通过 Bazel 编译。成功后生成 `CQ-simulator.ipa`；模拟器版本不可以安装到真机。
 5. 2026-12-16 起个人账户的免费 Mac mini M2 额度为每月 250 分钟（以 Codemagic 账户显示的最新限额为准）。完整编译可能需要一小时以上，请先确认剩余额度；免费机器可能排队。
 
-原 GitHub Actions 签名分发流程保留。Codemagic 第一阶段只做无凭据编译；不要向 Codemagic 粘贴 GitHub secrets 或 Apple 私钥。成功完成模拟器验证、品牌与隐私审查后，再单独配置安全的真机签名与 TestFlight 流程。
+原 GitHub Actions 签名分发流程保留。Codemagic 模拟器工作流仍无凭据，已在构建 #3 成功验证全部 12,107 个动作。
+
+### Codemagic 真机签名与 TestFlight（单独手动启动）
+
+新增 `cq-testflight` 工作流，仍使用 Mac mini M2 和固定版本 Xcode，最长 120 分钟。正式发起前：
+
+1. 在 Codemagic 独立配置 Apple Developer Portal integration，名称为 `CQ-Codemagic`，使用专用 App Store Connect API key（最小必要权限）；不要复制 GitHub 的签名密钥，也不提交 P8/P12 到仓库。
+2. 在 Code signing identities 配置有效的 Apple Distribution 证书和 7 个 App Store provisioning profiles。构建按 `je.cq.tg` 与扩展 bundle ID 筛选，并检查签名身份、有效期、主应用 App Group 和生产推送 entitlement。需要一个同样的有效签名身份覆盖全部 profiles。
+3. 在 CQ 应用的私密环境变量区创建 `cq-device` 组，填写 `CQ_API_ID`、`CQ_API_HASH`、`CQ_TEAM_ID`、`CQ_APPSTORE_ID`；选择 Secret 保护敏感值。App Store Connect API 密钥由专用 integration 提供。仅在审查独立品牌、隐私和条款提示并确认内部测试授权后设置 `CQ_RELEASE_BRANDING_READY=true`。
+4. 核对个人免费额度，再手动选择 master 与 `cq-testflight`。确认没有付费或最高优先级选项。工作流前置拒绝缺失凭据、缺失 profile 或未确认品牌审查的构建。
+5. 工作流使用 Bazel `release_arm64` 生成签名 IPA，验证真实设备平台、App 名称、Bundle ID 和代码签名后，只上传到 App Store Connect；不发布公开 IPA、不自动提交 App Store、不邀请外部测试者。待苹果处理完成，在 App Store Connect 的 TestFlight 中加入自己的内部测试人员。
+6. 不设置跨构建共享缓存或签名产物上传。完成或失败后的清理脚本删除 CQ 私密构建目录；若取消或超时，依赖 Codemagic 临时构建机器回收。配置已通过静态检查，尚需真实签名构建验证。
 
 ## Apple Developer 和 Telegram 准备
 
