@@ -14,6 +14,7 @@ import UrlEscaping
 private final class ProxySettingsControllerArguments {
     let toggleEnabled: (Bool) -> Void
     let addNewServer: () -> Void
+    let openManagedConnection: () -> Void
     let activateServer: (ProxyServerSettings) -> Void
     let editServer: (ProxyServerSettings) -> Void
     let removeServer: (ProxyServerSettings) -> Void
@@ -21,9 +22,10 @@ private final class ProxySettingsControllerArguments {
     let toggleUseForCalls: (Bool) -> Void
     let shareProxyList: () -> Void
     
-    init(toggleEnabled: @escaping (Bool) -> Void, addNewServer: @escaping () -> Void, activateServer: @escaping (ProxyServerSettings) -> Void, editServer: @escaping (ProxyServerSettings) -> Void, removeServer: @escaping (ProxyServerSettings) -> Void, setServerWithRevealedOptions: @escaping (ProxyServerSettings?, ProxyServerSettings?) -> Void, toggleUseForCalls: @escaping (Bool) -> Void, shareProxyList: @escaping () -> Void) {
+    init(toggleEnabled: @escaping (Bool) -> Void, addNewServer: @escaping () -> Void, openManagedConnection: @escaping () -> Void, activateServer: @escaping (ProxyServerSettings) -> Void, editServer: @escaping (ProxyServerSettings) -> Void, removeServer: @escaping (ProxyServerSettings) -> Void, setServerWithRevealedOptions: @escaping (ProxyServerSettings?, ProxyServerSettings?) -> Void, toggleUseForCalls: @escaping (Bool) -> Void, shareProxyList: @escaping () -> Void) {
         self.toggleEnabled = toggleEnabled
         self.addNewServer = addNewServer
+        self.openManagedConnection = openManagedConnection
         self.activateServer = activateServer
         self.editServer = editServer
         self.removeServer = removeServer
@@ -76,6 +78,8 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
     case enabled(PresentationTheme, String, Bool, Bool)
     case serversHeader(PresentationTheme, String)
     case addServer(PresentationTheme, String, Bool)
+    // Managed CQ service is a navigation row, never a saved/editable proxy.
+    case cqStableConnection(PresentationTheme, String, String)
     case server(Int, PresentationTheme, PresentationStrings, ProxyServerSettings, Bool, DisplayProxyServerStatus, ProxySettingsServerItemEditing, Bool)
     case shareProxyList(PresentationTheme, String)
     case useForCalls(PresentationTheme, String, Bool)
@@ -85,7 +89,7 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
         switch self {
             case .enabled:
                 return ProxySettingsControllerSection.enabled.rawValue
-            case .serversHeader, .addServer, .server:
+            case .serversHeader, .addServer, .cqStableConnection, .server:
                 return ProxySettingsControllerSection.servers.rawValue
             case .shareProxyList:
                 return ProxySettingsControllerSection.share.rawValue
@@ -102,6 +106,8 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
                 return .index(1)
             case .addServer:
                 return .index(2)
+            case .cqStableConnection:
+                return .index(6)
             case let .server(_, _, _, settings, _, _, _, _):
                 return .server(settings.host, settings.port, settings.connection)
             case .shareProxyList:
@@ -133,6 +139,11 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
                 } else {
                     return false
                 }
+            case let .cqStableConnection(lhsTheme, lhsTitle, lhsStatus):
+                if case let .cqStableConnection(rhsTheme, rhsTitle, rhsStatus) = rhs {
+                    return lhsTheme === rhsTheme && lhsTitle == rhsTitle && lhsStatus == rhsStatus
+                }
+                return false
             case let .server(lhsIndex, lhsTheme, lhsStrings, lhsSettings, lhsActive, lhsStatus, lhsEditing, lhsEnabled):
                 if case let .server(rhsIndex, rhsTheme, rhsStrings, rhsSettings, rhsActive, rhsStatus, rhsEditing, rhsEnabled) = rhs, lhsIndex == rhsIndex, lhsTheme === rhsTheme, lhsStrings === rhsStrings, lhsSettings == rhsSettings, lhsActive == rhsActive, lhsStatus == rhsStatus, lhsEditing == rhsEditing, lhsEnabled == rhsEnabled {
                     return true
@@ -160,57 +171,23 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
         }
     }
     
-    static func <(lhs: ProxySettingsControllerEntry, rhs: ProxySettingsControllerEntry) -> Bool {
-        switch lhs {
-            case .enabled:
-                switch rhs {
-                    case .enabled:
-                        return false
-                    default:
-                        return true
-                }
-            case .serversHeader:
-                switch rhs {
-                    case .enabled, .serversHeader:
-                        return false
-                    default:
-                        return true
-                }
-            case .addServer:
-                switch rhs {
-                    case .enabled, .serversHeader, .addServer:
-                        return false
-                    default:
-                        return true
-                }
-            case let .server(lhsIndex, _, _, _, _, _, _, _):
-                switch rhs {
-                    case .enabled, .serversHeader, .addServer:
-                        return false
-                    case let .server(rhsIndex, _, _, _, _, _, _, _):
-                        return lhsIndex < rhsIndex
-                    default:
-                        return true
-                }
-            case .shareProxyList:
-                switch rhs {
-                    case .enabled, .serversHeader, .addServer, .server, .shareProxyList:
-                        return false
-                    default:
-                        return true
-            }
-            case .useForCalls:
-                switch rhs {
-                    case .enabled, .serversHeader, .addServer, .server, .shareProxyList, .useForCalls:
-                        return false
-                    default:
-                        return true
-                }
-            case .useForCallsInfo:
-                return false
+    private var sortKey: (Int, Int) {
+        switch self {
+        case .enabled: return (0, 0)
+        case .serversHeader: return (1, 0)
+        case .addServer: return (2, 0)
+        case .cqStableConnection: return (3, 0)
+        case let .server(index, _, _, _, _, _, _, _): return (4, index)
+        case .shareProxyList: return (5, 0)
+        case .useForCalls: return (6, 0)
+        case .useForCallsInfo: return (7, 0)
         }
     }
-    
+
+    static func <(lhs: ProxySettingsControllerEntry, rhs: ProxySettingsControllerEntry) -> Bool {
+        return lhs.sortKey < rhs.sortKey
+    }
+
     func item(presentationData: ItemListPresentationData, arguments: Any) -> ListViewItem {
         let arguments = arguments as! ProxySettingsControllerArguments
         switch self {
@@ -228,6 +205,9 @@ private enum ProxySettingsControllerEntry: ItemListNodeEntry {
                 return ProxySettingsActionItem(presentationData: presentationData, systemStyle: .glass, title: text, icon: .add, sectionId: self.section, editing: false, action: {
                     arguments.addNewServer()
                 })
+            case let .cqStableConnection(_, title, status):
+                // No editable list item, swipe action, server address or share callback.
+                return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: title, label: status, labelStyle: .detailText, sectionId: self.section, style: .blocks, action: arguments.openManagedConnection)
             case let .server(_, theme, strings, settings, active, status, editing, enabled):
                 return ProxySettingsServerItem(theme: theme, strings: strings, systemStyle: .glass, server: settings, activity: status.activity, active: active, color: enabled ? .accent : .secondary, label: status.text, labelAccent: status.textActive, editing: editing, sectionId: self.section, action: {
                     arguments.activateServer(settings)
@@ -258,6 +238,9 @@ private func proxySettingsControllerEntries(theme: PresentationTheme, strings: P
     entries.append(.enabled(theme, strings.ChatSettings_ConnectionType_UseProxy, proxySettings.enabled, proxySettings.servers.isEmpty))
     entries.append(.serversHeader(theme, strings.SocksProxySetup_SavedProxies))
     entries.append(.addServer(theme, strings.SocksProxySetup_AddProxy, state.editing))
+    let managedStatus = cqManagedConnectionSetupStatus(strings: strings)
+    // This entry exists even if no user proxy has been saved or editing is active.
+    entries.append(.cqStableConnection(theme, "CQ", managedStatus))
     var index = 0
     var existingServers = Set<ProxyServerSettings>()
     for server in proxySettings.servers {
@@ -377,6 +360,18 @@ public func proxySettingsController(accountManager: AccountManager<TelegramAccou
         }).start()
     }, addNewServer: {
         pushControllerImpl?(proxyServerSettingsController(sharedContext: sharedContext, presentationData: presentationData, updatedPresentationData: updatedPresentationData, accountManager: accountManager, network: network, currentSettings: nil))
+    }, openManagedConnection: {
+        // Login-time modal has a live UnauthorizedAccount.network and shared
+        // settings even without an authorized AccountContext.
+        pushControllerImpl?(cqNetworkManagementController(
+            accountManager: accountManager,
+            sharedContext: sharedContext,
+            context: context,
+            network: network,
+            presentationData: presentationData,
+            updatedPresentationData: updatedPresentationData,
+            openedFromProxyList: true
+        ))
     }, activateServer: { server in
         let _ = updateProxySettingsInteractively(accountManager: accountManager, { current in
             var current = current

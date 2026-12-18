@@ -25,6 +25,7 @@ public final class AuthorizationSequenceSplashController: ViewController {
     private var isActivatingLocalization = false
 
     var nextPressed: ((PresentationStrings?) -> Void)?
+    var proxySettingsPressed: (() -> Void)?
 
     private let suggestedLocalization = Promise<SuggestedLocalizationInfo?>()
     private let suggestionDisposable = MetaDisposable()
@@ -47,6 +48,7 @@ public final class AuthorizationSequenceSplashController: ViewController {
         self.welcomeView.alternativeButton.addTarget(self, action: #selector(self.startInSuggestedLanguage), for: .touchUpInside)
         self.welcomeView.privacyButton.addTarget(self, action: #selector(self.openCQPrivacy), for: .touchUpInside)
         self.welcomeView.telegramPrivacyButton.addTarget(self, action: #selector(self.openTelegramPrivacy), for: .touchUpInside)
+        self.welcomeView.proxySettingsButton.addTarget(self, action: #selector(self.openProxySettings), for: .touchUpInside)
 
         self.suggestedLocalization.set(.single(nil)
         |> then(TelegramEngineUnauthorized(account: self.account).localization.currentlySuggestedLocalization(extractKeys: ["Login.ContinueWithLocalization"])))
@@ -148,6 +150,10 @@ public final class AuthorizationSequenceSplashController: ViewController {
         if let code = self.alternativeLocalizationCode {
             self.activateLocalization(code)
         }
+    }
+
+    @objc private func openProxySettings() {
+        self.proxySettingsPressed?()
     }
 
     @objc private func openCQPrivacy() {

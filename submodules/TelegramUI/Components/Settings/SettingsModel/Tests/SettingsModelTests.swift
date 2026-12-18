@@ -51,9 +51,9 @@ final class SettingsModelTests: XCTestCase {
         XCTAssertEqual(self.rows(f, in: .wallet), [.wallet(showsBalance: true)])
     }
 
-    func testProxyRowNeedsServers() {
+    func testNetworkManagementAlwaysAvailable() {
         var f = self.facts()
-        XCTAssertTrue(self.rows(f, in: .proxy).isEmpty)
+        XCTAssertEqual(self.rows(f, in: .proxy), [.proxy(.disabled)])
         f.proxy = .disabled
         XCTAssertEqual(self.rows(f, in: .proxy), [.proxy(.disabled)])
         f.proxy = .socks5
@@ -164,7 +164,7 @@ final class SettingsModelTests: XCTestCase {
         f.suggestion = .setupPassword
         f.hasPassport = true
         let sections = settingsSections(f).map(\.section)
-        XCTAssertEqual(sections, [.edit, .phone, .myProfile, .shortcuts, .advanced, .payment, .extra, .support])
+        XCTAssertEqual(sections, [.edit, .phone, .myProfile, .proxy, .shortcuts, .advanced, .payment, .extra, .support])
         XCTAssertEqual(self.rows(f, in: .myProfile), [.myProfile])
         XCTAssertEqual(self.rows(f, in: .support), [.askQuestion, .faq, .features])
     }

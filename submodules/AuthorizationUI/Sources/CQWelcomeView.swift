@@ -10,6 +10,7 @@ final class CQWelcomeView: UIView {
     let alternativeButton = UIButton(type: .system)
     let privacyButton = UIButton(type: .system)
     let telegramPrivacyButton = UIButton(type: .system)
+    let proxySettingsButton = UIButton(type: .system)
     private let logoView = UIImageView()
     private var didPlayLogoIntro = false
 
@@ -119,8 +120,13 @@ final class CQWelcomeView: UIView {
         self.alternativeButton.accessibilityIdentifier = "Auth.Welcome.AlternativeLanguage"
         self.alternativeButton.isHidden = true
 
+        // Available before submitting a phone number, even when Telegram is unreachable.
+        Self.configureLink(self.proxySettingsButton, title: isChinese ? "代理与稳定连接" : "Proxy & Stable Connection", theme: theme)
+        self.proxySettingsButton.contentHorizontalAlignment = .center
+        self.proxySettingsButton.accessibilityIdentifier = "CQ.Welcome.ProxySettings"
+
         let stack = UIStackView(arrangedSubviews: [
-            logoContainer, title, disclosure, privacyCard, self.primaryButton, self.alternativeButton
+            logoContainer, title, disclosure, privacyCard, self.primaryButton, self.alternativeButton, self.proxySettingsButton
         ])
         stack.translatesAutoresizingMaskIntoConstraints = false
         stack.axis = .vertical

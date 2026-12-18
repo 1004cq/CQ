@@ -2,6 +2,7 @@ import Foundation
 import UIKit
 import Display
 import AccountContext
+import SettingsUI
 import TelegramPresentationData
 import TelegramCore
 import PhoneNumberFormat
@@ -177,25 +178,29 @@ func settingsItems(data: PeerInfoScreenData?, context: AccountContext, presentat
             }))
         }
         
-        if !settings.proxySettings.servers.isEmpty {
-            let proxyType: String
-            if settings.proxySettings.enabled, let activeServer = settings.proxySettings.activeServer {
-                switch activeServer.connection {
-                case .mtp:
-                    proxyType = presentationData.strings.SocksProxySetup_ProxyTelegram
-                case .web:
-                    proxyType = presentationData.strings.SocksProxySetup_ProxyWeb
-                case .socks5:
-                    proxyType = presentationData.strings.SocksProxySetup_ProxySocks5
-                }
-            } else {
-                proxyType = presentationData.strings.Settings_ProxyDisabled
-            }
-            items[.proxy]!.append(PeerInfoScreenDisclosureItem(id: 0, label: .text(proxyType), text: presentationData.strings.Settings_Proxy, icon: PresentationResourcesSettings.proxy, action: {
-                interaction.openSettings(.proxy)
-            }))
-        }
     }
+
+    // CQ's network overview is always reachable, even before a proxy is added.
+    let proxyType: String
+    if let settings = data.globalSettings {
+        if settings.proxySettings.enabled, let activeServer = settings.proxySettings.activeServer {
+            switch activeServer.connection {
+            case .mtp:
+                proxyType = presentationData.strings.SocksProxySetup_ProxyTelegram
+            case .web:
+                proxyType = presentationData.strings.SocksProxySetup_ProxyWeb
+            case .socks5:
+                proxyType = presentationData.strings.SocksProxySetup_ProxySocks5
+            }
+        } else {
+            proxyType = presentationData.strings.Settings_ProxyDisabled
+        }
+    } else {
+        proxyType = ""
+    }
+    items[.proxy]!.append(PeerInfoScreenDisclosureItem(id: 0, label: .text(proxyType), text: cqNetworkManagementTitle(strings: presentationData.strings), icon: PresentationResourcesSettings.proxy, action: {
+        interaction.openSettings(.proxy)
+    }))
     
     var appIndex = 1000
     if let settings = data.globalSettings {

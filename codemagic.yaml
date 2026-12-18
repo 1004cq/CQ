@@ -46,7 +46,12 @@ workflows:
             submodules/AuthorizationUI/Sources/CQWelcomeView.swift \
             submodules/AuthorizationUI/Sources/AuthorizationSequenceSplashController.swift \
             submodules/AuthorizationUI/Sources/AuthorizationSequencePhoneEntryController.swift \
-            submodules/AuthorizationUI/Sources/AuthorizationSequenceController.swift
+            submodules/AuthorizationUI/Sources/AuthorizationSequenceController.swift \
+            'submodules/SettingsUI/Sources/Data and Storage/CQNetworkManagementController.swift' \
+            submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift \
+            submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift \
+            'submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift'
+          python3 -m unittest discover -s services/cq-proxy-broker
           for platform in iphoneos iphonesimulator; do
             output="$HOME/.cq-ci/icon-check-$platform"
             mkdir -p "$output"
@@ -246,7 +251,12 @@ workflows:
             submodules/AuthorizationUI/Sources/CQWelcomeView.swift \
             submodules/AuthorizationUI/Sources/AuthorizationSequenceSplashController.swift \
             submodules/AuthorizationUI/Sources/AuthorizationSequencePhoneEntryController.swift \
-            submodules/AuthorizationUI/Sources/AuthorizationSequenceController.swift
+            submodules/AuthorizationUI/Sources/AuthorizationSequenceController.swift \
+            'submodules/SettingsUI/Sources/Data and Storage/CQNetworkManagementController.swift' \
+            submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoSettingsItems.swift \
+            submodules/TelegramUI/Components/PeerInfo/PeerInfoScreen/Sources/PeerInfoScreenSettingsActions.swift \
+            'submodules/SettingsUI/Sources/Data and Storage/ProxyListSettingsController.swift'
+          python3 -m unittest discover -s services/cq-proxy-broker
           for platform in iphoneos iphonesimulator; do
             output="$HOME/.cq-ci-device/icon-check-$platform"
             mkdir -p "$output"

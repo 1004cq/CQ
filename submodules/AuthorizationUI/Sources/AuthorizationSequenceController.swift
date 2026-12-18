@@ -157,6 +157,15 @@ public final class AuthorizationSequenceController: NavigationController, ASAuth
                 }
             }
         }
+        // Resolve the current unauthorized account when tapped, including after
+        // account/network changes. No Telegram sign-in is required.
+        controller.proxySettingsPressed = { [weak self, weak controller] in
+            guard let self, let controller,
+                  self.topViewController === controller else {
+                return
+            }
+            controller.present(self.sharedContext.makeProxySettingsController(sharedContext: self.sharedContext, account: self.account), in: .window(.root), with: ViewControllerPresentationArguments(presentationAnimation: .modalSheet))
+        }
         return controller
     }
     
