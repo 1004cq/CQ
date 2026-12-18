@@ -3,219 +3,171 @@ import UIKit
 import Display
 import AsyncDisplayKit
 import TelegramCore
-import SSignalKit
 import SwiftSignalKit
 import TelegramPresentationData
-import LegacyComponents
-import SolidRoundedButtonNode
-import RMIntro
 import AuthorizationUtils
 
+/// CQ's independently branded welcome screen. Telegram authentication and localization
+/// are delegated to the same account engine as in the upstream client.
 public final class AuthorizationSequenceSplashController: ViewController {
     private var controllerNode: AuthorizationSequenceSplashControllerNode {
         return self.displayNode as! AuthorizationSequenceSplashControllerNode
     }
-    
+
     private let accountManager: AccountManager<TelegramAccountManagerTypes>
     private let account: UnauthorizedAccount
     private let theme: PresentationTheme
-    
-    private let controller: RMIntroViewController
-    
+    private let openUrl: (String) -> Void
+    private let welcomeView: CQWelcomeView
+
     private var validLayout: ContainerViewLayout?
-    
+    private var alternativeLocalizationCode: String?
+    private var isActivatingLocalization = false
+
     var nextPressed: ((PresentationStrings?) -> Void)?
-    
+
     private let suggestedLocalization = Promise<SuggestedLocalizationInfo?>()
+    private let suggestionDisposable = MetaDisposable()
     private let activateLocalizationDisposable = MetaDisposable()
-    
-    private let startButton: SolidRoundedButtonNode
-    
-    init(accountManager: AccountManager<TelegramAccountManagerTypes>, account: UnauthorizedAccount, theme: PresentationTheme) {
+
+    init(accountManager: AccountManager<TelegramAccountManagerTypes>, account: UnauthorizedAccount, theme: PresentationTheme, openUrl: @escaping (String) -> Void) {
         self.accountManager = accountManager
         self.account = account
         self.theme = theme
-        
-        self.suggestedLocalization.set(.single(nil)
-        |> then(TelegramEngineUnauthorized(account: self.account).localization.currentlySuggestedLocalization(extractKeys: ["Login.ContinueWithLocalization"])))
-        let suggestedLocalization = self.suggestedLocalization
-        
-        let localizationSignal = SSignal(generator: { subscriber in
-            let disposable = suggestedLocalization.get().start(next: { localization in
-                guard let localization = localization else {
-                    return
-                }
-                
-                var continueWithLanguageString: String = "Continue"
-                for entry in localization.extractedEntries {
-                    switch entry {
-                        case let .string(key, value):
-                            if key == "Login.ContinueWithLocalization" {
-                                continueWithLanguageString = value
-                            }
-                        default:
-                            break
-                    }
-                }
-                
-                if let available = localization.availableLocalizations.first, available.languageCode != "en" {
-                    let value = TGSuggestedLocalization(info: TGAvailableLocalization(title: available.title, localizedTitle: available.localizedTitle, code: available.languageCode), continueWithLanguageString: continueWithLanguageString, chooseLanguageString: "Choose Language", chooseLanguageOtherString: "Choose Language", englishLanguageNameString: "English")
-                    subscriber.putNext(value)
-                }
-            }, completed: {
-                subscriber.putCompletion()
-            })
-            
-            return SBlockDisposable(block: {
-                disposable.dispose()
-            })
-        })
-        
-        self.controller = RMIntroViewController(backgroundColor: theme.list.plainBackgroundColor, primaryColor: theme.list.itemPrimaryTextColor, buttonColor: theme.intro.startButtonColor, accentColor: theme.list.itemAccentColor, regularDotColor: theme.intro.dotColor, highlightedDotColor: theme.list.itemAccentColor, suggestedLocalizationSignal: localizationSignal)
-        
-        // The tour is shown in English (it reads the en bundle); the page indicator's VoiceOver label follows it.
-        self.controller.pageAccessibilityLabel = defaultPresentationStrings.VoiceOver_Common_Page
-        self.controller.pageAccessibilityValue = { page, count in
-            return defaultPresentationStrings.Items_NOfM("\(page)", "\(count)").string
-        }
-
-        self.startButton = SolidRoundedButtonNode(title: "Start Messaging", theme: SolidRoundedButtonTheme(theme: theme), glass: false, height: 50.0, cornerRadius: 50.0 * 0.5, isShimmering: true)
-        self.startButton.accessibilityIdentifier = "Auth.Welcome.StartButton"
+        self.openUrl = openUrl
+        self.welcomeView = CQWelcomeView(theme: theme)
 
         super.init(navigationBarPresentationData: nil)
-        
+
         self._hasGlassStyle = true
-        
         self.supportedOrientations = ViewControllerSupportedOrientations(regularSize: .all, compactSize: .portrait)
-        
         self.statusBar.statusBarStyle = theme.intro.statusBarStyle.style
-        
-        self.controller.startMessaging = { [weak self] in
-            self?.activateLocalization("en")
-        }
-        self.controller.startMessagingInAlternativeLanguage = { [weak self] code in
-            if let code = code {
-                self?.activateLocalization(code)
+
+        self.welcomeView.primaryButton.addTarget(self, action: #selector(self.startInEnglish), for: .touchUpInside)
+        self.welcomeView.alternativeButton.addTarget(self, action: #selector(self.startInSuggestedLanguage), for: .touchUpInside)
+        self.welcomeView.privacyButton.addTarget(self, action: #selector(self.openCQPrivacy), for: .touchUpInside)
+        self.welcomeView.telegramPrivacyButton.addTarget(self, action: #selector(self.openTelegramPrivacy), for: .touchUpInside)
+
+        self.suggestedLocalization.set(.single(nil)
+        |> then(TelegramEngineUnauthorized(account: self.account).localization.currentlySuggestedLocalization(extractKeys: ["Login.ContinueWithLocalization"])))
+        self.suggestionDisposable.set((self.suggestedLocalization.get()
+        |> deliverOnMainQueue).start(next: { [weak self] localization in
+            guard let self else {
+                return
             }
-        }
-        
-        self.startButton.pressed = { [weak self] in
-            self?.activateLocalization("en")
-        }
-        
-        self.controller.createStartButton = { [weak self] width in
-            let _ = self?.startButton.updateLayout(width: width, transition: .immediate)
-            return self?.startButton.view
-        }
+            guard let localization, let available = localization.availableLocalizations.first, available.languageCode != "en" else {
+                self.alternativeLocalizationCode = nil
+                self.welcomeView.setAlternativeTitle(nil)
+                return
+            }
+            var title = "Continue in " + available.localizedTitle
+            for entry in localization.extractedEntries {
+                if case let .string(key, value) = entry, key == "Login.ContinueWithLocalization" {
+                    title = value
+                    break
+                }
+            }
+            self.alternativeLocalizationCode = available.languageCode
+            self.welcomeView.setAlternativeTitle(title)
+        }))
     }
-    
+
     required init(coder aDecoder: NSCoder) {
         fatalError("init(coder:) has not been implemented")
     }
-    
+
     deinit {
+        self.suggestionDisposable.dispose()
         self.activateLocalizationDisposable.dispose()
     }
-    
+
     public override func loadDisplayNode() {
         self.displayNode = AuthorizationSequenceSplashControllerNode(theme: self.theme)
         self.displayNodeDidLoad()
     }
-    
+
+    // CQ uses the navigation controller's normal transition rather than the
+    // upstream animated paper-plane tour's snapshot handoff.
     func animateIn() {
-        self.controller.animateIn()
+        self.welcomeView.playLogoIntro()
     }
-    
-    // The intro view may sit in a band (iPhone Duo's side strip, see introFrame(layout:)); these frames are
-    // handed to the next screen's node, which fills the window, so they are offset out of the intro view.
+
     var buttonFrame: CGRect {
-        return self.startButton.frame.offsetBy(dx: self.controller.defaultFrame.minX, dy: self.controller.defaultFrame.minY)
+        return self.welcomeView.primaryButton.convert(self.welcomeView.primaryButton.bounds, to: self.displayNode.view)
     }
-    
+
     var buttonTitle: String {
-        return self.startButton.title ?? ""
+        return self.welcomeView.primaryButton.configuration?.title ?? ""
     }
-    
+
     var animationSnapshot: UIView? {
-        let snapshotView: UIView? = self.controller.createAnimationSnapshot()
-        guard let snapshot = snapshotView else {
-            return nil
-        }
-        snapshot.frame = snapshot.frame.offsetBy(dx: self.controller.defaultFrame.minX, dy: self.controller.defaultFrame.minY)
-        return snapshot
+        return nil
     }
-    
+
     var textSnaphot: UIView? {
-        let snapshotView: UIView? = self.controller.createTextSnapshot()
-        guard let snapshot = snapshotView else {
-            return nil
-        }
-        snapshot.frame = snapshot.frame.offsetBy(dx: self.controller.defaultFrame.minX, dy: self.controller.defaultFrame.minY)
-        return snapshot
+        return nil
     }
-    
-    // iPhone Duo: beside a side strip the intro (logo, pages, Start Messaging) keeps to the band between the
-    // side insets, centered on the full width on the unfolded screen (authorizationContentBand). With equal insets
-    // (every other phone) it fills the window as before.
+
     private func introFrame(layout: ContainerViewLayout) -> CGRect {
         let (bandMinX, bandWidth) = authorizationContentBand(layout: layout)
-        return CGRect(origin: CGPoint(x: bandMinX, y: 0.0), size: CGSize(width: bandWidth, height: layout.size.height))
+        let top = max(0.0, layout.safeInsets.top)
+        let bottom = max(0.0, layout.safeInsets.bottom)
+        return CGRect(x: bandMinX, y: top, width: max(0.0, bandWidth), height: max(0.0, layout.size.height - top - bottom))
     }
-    
-    private func addControllerIfNeeded() {
-        if !self.controller.isViewLoaded || self.controller.view.superview == nil {
-            self.displayNode.view.addSubview(self.controller.view)
+
+    private func addWelcomeIfNeeded() {
+        if self.welcomeView.superview == nil {
             if let layout = self.validLayout {
-                controller.view.frame = self.introFrame(layout: layout)
+                self.welcomeView.frame = self.introFrame(layout: layout)
+            } else {
+                self.welcomeView.frame = self.displayNode.view.bounds
             }
-            self.controller.viewDidAppear(false)
+            self.displayNode.view.addSubview(self.welcomeView)
         }
     }
-    
+
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        self.addControllerIfNeeded()
-        self.controller.viewWillAppear(false)
+        self.addWelcomeIfNeeded()
     }
-    
-    public override func viewDidAppear(_ animated: Bool) {
-        super.viewDidAppear(animated)
-        
-        controller.viewDidAppear(animated)
-    }
-    
-    public override func viewWillDisappear(_ animated: Bool) {
-        super.viewWillDisappear(animated)
-        
-        controller.viewWillDisappear(animated)
-    }
-    
-    public override func viewDidDisappear(_ animated: Bool) {
-        super.viewDidDisappear(animated)
-        
-        controller.viewDidDisappear(animated)
-    }
-    
+
     public override func containerLayoutUpdated(_ layout: ContainerViewLayout, transition: ContainedViewLayoutTransition) {
         super.containerLayoutUpdated(layout, transition: transition)
-        
         self.validLayout = layout
-        let controllerFrame = self.introFrame(layout: layout)
-        self.controller.defaultFrame = controllerFrame
-        
         self.controllerNode.containerLayoutUpdated(layout, navigationBarHeight: 0.0, transition: transition)
-        
-        self.addControllerIfNeeded()
-        if case .immediate = transition {
-            self.controller.view.frame = controllerFrame
-        } else {
-            UIView.animate(withDuration: 0.3, animations: {
-                self.controller.view.frame = controllerFrame
-            })
+        self.addWelcomeIfNeeded()
+        // Lay out at the final size. Do not animate text bounds during rotation.
+        self.welcomeView.frame = self.introFrame(layout: layout)
+    }
+
+    @objc private func startInEnglish() {
+        self.activateLocalization("en")
+    }
+
+    @objc private func startInSuggestedLanguage() {
+        if let code = self.alternativeLocalizationCode {
+            self.activateLocalization(code)
         }
     }
-    
+
+    @objc private func openCQPrivacy() {
+        self.openUrl("https://github.com/1004cq/CQ/blob/master/CQ-PRIVACY.md")
+    }
+
+    @objc private func openTelegramPrivacy() {
+        self.openUrl("https://telegram.org/privacy")
+    }
+
+    private func setActivatingLocalization(_ value: Bool) {
+        self.isActivatingLocalization = value
+        self.welcomeView.setButtonsEnabled(!value)
+    }
+
     private func activateLocalization(_ code: String) {
+        guard !self.isActivatingLocalization else {
+            return
+        }
+        self.setActivatingLocalization(true)
         let currentCode = self.accountManager.transaction { transaction -> String in
             if let current = transaction.getSharedData(SharedDataKeys.localizationSettings)?.get(LocalizationSettings.self) {
                 return current.primaryComponent.languageCode
@@ -240,12 +192,11 @@ public final class AuthorizationSequenceSplashController: ViewController {
             }
             
             if currentCode == code {
+                strongSelf.setActivatingLocalization(false)
                 strongSelf.pressNext(strings: nil)
                 return
             }
             
-            strongSelf.controller.isEnabled = false
-            strongSelf.startButton.alpha = 0.6
             let accountManager = strongSelf.accountManager
             
             strongSelf.activateLocalizationDisposable.set(TelegramEngineUnauthorized(account: strongSelf.account).localization.downloadAndApplyLocalization(accountManager: accountManager, languageCode: code).start(completed: {
@@ -265,8 +216,7 @@ public final class AuthorizationSequenceSplashController: ViewController {
                     return stringsValue
                 }
                 |> deliverOnMainQueue).start(next: { strings in
-                    self?.controller.isEnabled = true
-                    self?.startButton.alpha = 1.0
+                    self?.setActivatingLocalization(false)
                     self?.pressNext(strings: strings)
                 })
             }))

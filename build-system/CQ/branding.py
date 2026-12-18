@@ -71,6 +71,9 @@ def prepare_branding(root):
                                 'scale': f'{scale}x', 'filename': name})
     (iconset / 'Contents.json').write_text(json.dumps({'images': entries, 'info': info}, indent=2) + '\n')
 
+    # Reuse the exact canonical CQ artwork in the welcome screen.
+    sizes[app / 'CQWelcomeLogo.png'] = (336, 336)
+
     count = 0
     for name in ALTERNATES:
         directory = app / f'{name}.alticon'
@@ -97,6 +100,7 @@ def prepare_branding(root):
                 cache[(width, height)] = rendered
             path.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(cache[(width, height)], path)
+    shutil.copyfile(root / 'LICENSE', app / 'CQ-LICENSE.txt')
     print(f'CQ branding: generated {len(entries)} primary icons and replaced {count} alternate icons ({len(sizes)} PNGs total).')
 
 

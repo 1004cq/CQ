@@ -81,4 +81,12 @@ CQ 是独立、非官方的 Telegram 开源客户端。上游代码及许可证�
 
 ## 当前范围
 
-已修改显示名称及构建用 Bundle ID，增加手动 cloud build、独立配置生成、profile 验证及 TestFlight 上传步骤。上游的 Swift target / 可执行文件名仍为 Telegram（保持构建兼容性），不影响 iOS 主屏幕显示名与 Bundle ID。主图标采用用户提供的 `build-system/CQ/CQ-AppIcon.png`（1024×1024，不含透明通道）；`prepare.py` 调用 `branding.py` 生成独立的 `CQAppIcon.xcassets`，并按原尺寸统一替换备用图标与旧图标资源。在 macOS 云端 preflight 中使用 actool 校验实际图标目录。App 内文案及功能二改需后续独立品牌设计；签名分发仍默认由品牌检查阻止。Apple 账号付费本身不等于已准备好签名证书、profiles 或 API 权限。
+已修改显示名称及构建用 Bundle ID，增加手动 cloud build、独立配置生成、profile 验证及 TestFlight 上传步骤。上游的 Swift target / 可执行文件名仍为 Telegram（保持构建兼容性），不影响 iOS 主屏幕显示名与 Bundle ID。主图标采用用户提供的 `build-system/CQ/CQ-AppIcon.png`（1024×1024，不含透明通道）；`prepare.py` 调用 `branding.py` 生成独立的 `CQAppIcon.xcassets`，并按原尺寸统一替换备用图标与旧图标资源。在 macOS 云端 preflight 中使用 actool 校验实际图标目录。首次启动已改为独立 CQ 欢迎页：直接使用 CQ 图标、0.7 秒原图淡入与轻微上浮缩放、支持系统 Reduce Motion，对 Telegram API 的非官方客户端身份作显著提示，并提供 CQ 隐私说明及 Telegram 官方隐私政策入口。保留上游登录、语言选择和账号连接流程；实际模拟器动效、真机运行及隐私审查仍需验证，签名上传门槛保持。Apple 账号付费本身不等于已准备好签名证书、profiles 或 API 权限。
+
+
+### CQ 首次启动视觉检查（上传前）
+
+- 预期：用户指定的 `CQ-AppIcon.png`（来自 `https://me.cq.je/CQ.png`）在桌面与欢迎页使用同源图，欢迎页 logo 从向下 10pt、90% 缩放和透明状态在约 0.7 秒内轻微上浮、淡入到原尺寸；文字与按钮位置不跟随缩放。开启「减少动态效果」时直接显示静态 Logo。滚动应能访问大字模式下的所有说明和按钮。
+- 在实际模拟器录制首次启动的帧，按 `AGENTS.md` 运行 `tools/animation_sheet.py` 审核；检查 logo、明暗模式、大字、完整免责声明、两个隐私链接和进入手机号登录页。当前只有静态源代码检查，不能将动画称为已通过运行验证。
+- [CQ 隐私说明](CQ-PRIVACY.md) 和 [GPLv2 许可证](LICENSE) 已补充。Telegram iOS 的官方许可为 GPL v2 或后续版本，上游和第三方许可保留。隐私说明不宣称全面安全审计；内部测试前核对继承的 SDK、数据流、Apple 隐私申报和服务条款，之后才能设置品牌就绪变量。
+- TestFlight 仅内部测试；不要将 CQ 或其素材冒充 Telegram 官方。App Store Connect 的产品描述也应突出 CQ 是接入 Telegram API 的非官方第三方客户端。

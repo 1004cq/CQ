@@ -135,10 +135,14 @@ public final class AuthorizationSequencePhoneEntryController: ViewController, MF
     private var transitionInArguments: (buttonFrame: CGRect, buttonTitle: String, animationSnapshot: UIView, textSnapshot: UIView)?
     
     func animateWithSplashController(_ controller: AuthorizationSequenceSplashController) {
-        self.shouldAnimateIn = true
-        
+        // CQ's static welcome has no upstream tour snapshots. In this case the
+        // normal phone-entry transition activates input without a snapshot handoff.
         if let animationSnapshot = controller.animationSnapshot, let textSnapshot = controller.textSnaphot {
+            self.shouldAnimateIn = true
             self.transitionInArguments = (controller.buttonFrame, controller.buttonTitle, animationSnapshot, textSnapshot)
+        } else {
+            self.shouldAnimateIn = false
+            self.transitionInArguments = nil
         }
     }
     

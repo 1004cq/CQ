@@ -41,6 +41,12 @@ workflows:
           mkdir -p "$HOME/.cq-ci"
           python3 build-system/CQ/prepare.py simulator --config "$HOME/.cq-ci/config.json"
           python3 -m py_compile build-system/Make/Make.py build-system/CQ/prepare.py build-system/CQ/branding.py
+          # Syntax-only validation; the full Bazel build checks UIKit types and linkage.
+          xcrun swiftc -frontend -parse \
+            submodules/AuthorizationUI/Sources/CQWelcomeView.swift \
+            submodules/AuthorizationUI/Sources/AuthorizationSequenceSplashController.swift \
+            submodules/AuthorizationUI/Sources/AuthorizationSequencePhoneEntryController.swift \
+            submodules/AuthorizationUI/Sources/AuthorizationSequenceController.swift
           for platform in iphoneos iphonesimulator; do
             output="$HOME/.cq-ci/icon-check-$platform"
             mkdir -p "$output"
@@ -116,10 +122,59 @@ workflows:
               assert info["CFBundleIdentifier"] == "je.cq.tg", "Unexpected bundle ID"
               assert info["CFBundleDisplayName"] == "CQ", "Unexpected display name"
               assert "iPhoneSimulator" in info.get("CFBundleSupportedPlatforms", []), "Expected simulator platform"
+              app_dir = names[0][:-len("Info.plist")]
+              for resource in ("CQWelcomeLogo.png", "CQ-LICENSE.txt"):
+                  assert archive.getinfo(app_dir + resource).file_size > 0, "Missing " + resource
           print("CQ simulator artifact verified. This is NOT a signed device IPA and cannot be installed on iPhone.")
           PY
+      - name: Record CQ welcome animation on an iPhone simulator
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          output="$CM_BUILD_DIR/build/artifacts"
+          scratch="$(mktemp -d)"
+          simulator=""
+          recorder=""
+          cleanup() {
+            if [[ -n "$recorder" ]] && kill -0 "$recorder" 2>/dev/null; then
+              kill -INT "$recorder" || true
+              wait "$recorder" || true
+            fi
+            if [[ -n "$simulator" ]]; then xcrun simctl shutdown "$simulator" >/dev/null 2>&1 || true; fi
+            rm -rf "$scratch"
+          }
+          trap cleanup EXIT
+          simulator="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; devices=json.load(sys.stdin)["devices"]; matches=[d for runtime, entries in sorted(devices.items(), reverse=True) if ".iOS-" in runtime for d in entries if d.get("isAvailable") and d.get("name","").startswith("iPhone")]; assert matches, "No available iPhone simulator"; print(matches[0]["udid"])')"
+          if ! xcrun simctl boot "$simulator"; then
+            xcrun simctl list devices booted -j | python3 -c 'import json,sys; assert any(d.get("udid")==sys.argv[1] and d.get("state")=="Booted" for entries in json.load(sys.stdin)["devices"].values() for d in entries), "Selected simulator did not boot"' "$simulator"
+          fi
+          xcrun simctl bootstatus "$simulator" -b
+          unzip -q "$output/CQ-simulator.ipa" -d "$scratch"
+          test -d "$scratch/Payload/Telegram.app"
+          xcrun simctl install "$simulator" "$scratch/Payload/Telegram.app"
+          # Record at the simulator's native variable frame rate, as AGENTS.md requires.
+          xcrun simctl io "$simulator" recordVideo --codec=h264 --force "$output/CQ-welcome.mov" >"$scratch/record.log" 2>&1 &
+          recorder=$!
+          for attempt in $(seq 1 100); do
+            if grep -q 'Recording started' "$scratch/record.log"; then break; fi
+            if ! kill -0 "$recorder" 2>/dev/null; then cat "$scratch/record.log"; exit 1; fi
+            sleep 0.1
+          done
+          grep -q 'Recording started' "$scratch/record.log"
+          xcrun simctl launch "$simulator" je.cq.tg
+          # Include cold launch, the 0.7 second animation, and resting frames.
+          sleep 8
+          xcrun simctl io "$simulator" screenshot "$output/CQ-welcome.png"
+          kill -INT "$recorder"
+          wait "$recorder" || true
+          recorder=""
+          test -s "$output/CQ-welcome.mov"
+          test -s "$output/CQ-welcome.png"
+          echo "Recorded CQ welcome screen for frame-by-frame review; visual review is still required."
     artifacts:
       - build/artifacts/CQ-simulator.ipa
+      - build/artifacts/CQ-welcome.mov
+      - build/artifacts/CQ-welcome.png
 
   cq-testflight:
     name: CQ - Signed iPhone build and TestFlight upload
@@ -186,6 +241,12 @@ workflows:
             --signing-dir "$HOME/.cq-ci-device/signing" \
             --profiles-dir "$HOME/Library/MobileDevice/Provisioning Profiles"
           python3 -m py_compile build-system/Make/Make.py build-system/CQ/prepare.py build-system/CQ/branding.py
+          # Syntax-only validation; the full Bazel build checks UIKit types and linkage.
+          xcrun swiftc -frontend -parse \
+            submodules/AuthorizationUI/Sources/CQWelcomeView.swift \
+            submodules/AuthorizationUI/Sources/AuthorizationSequenceSplashController.swift \
+            submodules/AuthorizationUI/Sources/AuthorizationSequencePhoneEntryController.swift \
+            submodules/AuthorizationUI/Sources/AuthorizationSequenceController.swift
           for platform in iphoneos iphonesimulator; do
             output="$HOME/.cq-ci-device/icon-check-$platform"
             mkdir -p "$output"
@@ -256,6 +317,8 @@ workflows:
           app="$output/verify/Payload/Telegram.app"
           test -d "$app"
           test -s "$app/embedded.mobileprovision"
+          test -s "$app/CQWelcomeLogo.png"
+          test -s "$app/CQ-LICENSE.txt"
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleIdentifier' "$app/Info.plist")" = je.cq.tg
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleDisplayName' "$app/Info.plist")" = CQ
           test "$(/usr/libexec/PlistBuddy -c 'Print CFBundleSupportedPlatforms:0' "$app/Info.plist")" = iPhoneOS
