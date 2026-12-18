@@ -569,3 +569,135 @@ workflows:
           test "$(find "$scratch/signing/profiles" -name '*.mobileprovision' | wc -l | tr -d '[:space:]')" = 7
           echo "CQ iPhone signing preflight succeeded: all seven profiles match a local Apple Distribution identity."
           echo "No app compiled, uploaded or published."
+
+  cq-runtime-review:
+    name: CQ - Recheck existing simulator package (no signing or upload)
+    instance_type: mac_mini_m2
+    max_build_duration: 20
+    environment:
+      xcode: "27.1"
+      groups:
+        - cq-sim-review
+      vars:
+        CM_RECURSIVE_SUBMODULE_INIT: "false"
+    scripts:
+      - name: Fetch and verify the previously compiled simulator build
+        script: |
+          set -euo pipefail
+          umask 077
+          cd "$CM_BUILD_DIR"
+          mkdir -p build/runtime-review "$HOME/.cq-sim-review"
+          case "$CQ_SIM_REVIEW_URL" in
+            https://api.codemagic.io/*) ;;
+            *) echo "Only a Codemagic artifact URL is permitted"; exit 1 ;;
+          esac
+          if ! curl --silent --fail --location --proto '=https' --proto-redir '=https' \
+            --max-time 300 --output "$HOME/.cq-sim-review/CQ-simulator.ipa" "$CQ_SIM_REVIEW_URL"; then
+            echo "Unable to download the existing simulator artifact"; exit 1
+          fi
+          unset CQ_SIM_REVIEW_URL
+          python3 - <<'PY'
+          import os, plistlib, zipfile
+          path = os.path.expanduser("~/.cq-sim-review/CQ-simulator.ipa")
+          with zipfile.ZipFile(path) as archive:
+              p = plistlib.loads(archive.read("Payload/Telegram.app/Info.plist"))
+              assert p["CFBundleIdentifier"] == "je.cq.tg"
+              assert p["CFBundleDisplayName"] == "CQ"
+              assert p["CFBundleVersion"] == "200004"
+              assert "iPhoneSimulator" in p.get("CFBundleSupportedPlatforms", [])
+              assert archive.getinfo("Payload/Telegram.app/CQWelcomeLogo.png").file_size > 0
+          print("Verified CQ simulator build 200004.")
+          PY
+          unzip -q "$HOME/.cq-sim-review/CQ-simulator.ipa" -d "$HOME/.cq-sim-review"
+      - name: Capture boot readiness, cold launch and real rendered frames
+        script: |
+          set -euo pipefail
+          cd "$CM_BUILD_DIR"
+          out="$CM_BUILD_DIR/build/runtime-review"
+          app="$HOME/.cq-sim-review/Payload/Telegram.app"
+          sim=""
+          rec=""
+          cleanup() {
+            if [[ -n "$rec" ]] && kill -0 "$rec" 2>/dev/null; then
+              kill -INT "$rec" || true
+              wait "$rec" || true
+            fi
+            if [[ -n "$sim" ]]; then
+              xcrun simctl spawn "$sim" log show --last 4m --style compact \
+                --predicate 'process == "Telegram" OR (eventMessage CONTAINS[c] "je.cq.tg")' \
+                >"$out/launch.log" 2>&1 || true
+              xcrun simctl shutdown "$sim" >/dev/null 2>&1 || true
+            fi
+          }
+          trap cleanup EXIT
+          xcrun simctl list devices available -j | python3 -c 'import json,sys; print([(k,d.get("name")) for k,v in json.load(sys.stdin)["devices"].items() for d in v if d.get("isAvailable") and d.get("name","").startswith("iPhone")])'
+          sim="$(xcrun simctl list devices available -j | python3 -c 'import json,sys; a=[d for k,v in sorted(json.load(sys.stdin)["devices"].items(),reverse=True) if ".iOS-" in k for d in v if d.get("isAvailable") and d.get("name","").startswith("iPhone")]; assert a; print(a[0]["udid"])')"
+          xcrun simctl boot "$sim" || true
+          xcrun simctl bootstatus "$sim" -b
+          cat >"$HOME/.cq-sim-review/check.swift" <<'SWIFT'
+          import AppKit
+          import Foundation
+          guard CommandLine.arguments.count == 2,
+                let b = NSBitmapImageRep(contentsOfFile: CommandLine.arguments[1]) else { exit(2) }
+          var dark = 0
+          var samples = 0
+          var colors = Set<String>()
+          for y in stride(from: 0, to: b.pixelsHigh, by: max(1,b.pixelsHigh/50)) {
+            for x in stride(from: 0, to: b.pixelsWide, by: max(1,b.pixelsWide/50)) {
+              if let c = b.colorAt(x: x, y: y)?.usingColorSpace(.deviceRGB) {
+                let r = Int(c.redComponent * 255), g = Int(c.greenComponent * 255), v = Int(c.blueComponent * 255)
+                if max(r,max(g,v)) < 12 { dark += 1 }
+                colors.insert("\(r/16),\(g/16),\(v/16)")
+                samples += 1
+              }
+            }
+          }
+          print("Image \(b.pixelsWide)x\(b.pixelsHigh), \(colors.count) color bins, \(dark)/\(samples) dark samples")
+          exit(samples > 0 && colors.count > 3 && dark < samples * 99/100 ? 0 : 1)
+          SWIFT
+          swiftc "$HOME/.cq-sim-review/check.swift" -o "$HOME/.cq-sim-review/check"
+          check="$HOME/.cq-sim-review/check"
+          # Do not mistake a not-yet-rendering simulator for an app launch failure.
+          ready=0
+          for i in $(seq 1 12); do
+            xcrun simctl io "$sim" screenshot "$out/springboard.png"
+            if "$check" "$out/springboard.png"; then ready=1; break; fi
+            sleep 5
+          done
+          if [[ "$ready" != 1 ]]; then
+            echo "Simulator display remained blank before installing CQ; cannot verify UI."
+            exit 1
+          fi
+          xcrun simctl install "$sim" "$app"
+          xcrun simctl io "$sim" recordVideo --codec=h264 --force "$out/CQ-welcome.mov" \
+            >"$out/record.log" 2>&1 &
+          rec=$!
+          for attempt in $(seq 1 100); do
+            if grep -q 'Recording started' "$out/record.log"; then break; fi
+            kill -0 "$rec" 2>/dev/null || { cat "$out/record.log"; exit 1; }
+            sleep 0.1
+          done
+          grep -q 'Recording started' "$out/record.log"
+          xcrun simctl launch "$sim" je.cq.tg
+          # Capture several settled frames and log the actual process state.
+          sleep 5
+          xcrun simctl io "$sim" screenshot "$out/CQ-5s.png"
+          sleep 15
+          xcrun simctl io "$sim" screenshot "$out/CQ-20s.png"
+          sleep 20
+          xcrun simctl io "$sim" screenshot "$out/CQ-40s.png"
+          xcrun simctl spawn "$sim" launchctl list | grep -F 'je.cq.tg' || true
+          kill -INT "$rec"
+          wait "$rec" || true
+          rec=""
+          test -s "$out/CQ-welcome.mov"
+          "$check" "$out/CQ-40s.png"
+          echo "Nonblank final frame captured. Manual review of the welcome screen and animation is still required."
+    artifacts:
+      - build/runtime-review/*.png
+      - build/runtime-review/*.mov
+      - build/runtime-review/*.log
+    publishing:
+      scripts:
+        - name: Remove simulator review files
+          script: rm -rf "$HOME/.cq-sim-review"
