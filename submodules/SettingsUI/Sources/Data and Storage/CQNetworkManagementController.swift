@@ -11,11 +11,23 @@ public func cqNetworkManagementTitle(strings: PresentationStrings) -> String {
     return strings.baseLanguageCode.lowercased().hasPrefix("zh") ? "网络管理" : "Network Management"
 }
 
+// The managed service is not a user-owned proxy and never enters ProxySettings.servers.
+func cqManagedConnectionTitle(strings: PresentationStrings) -> String {
+    return strings.baseLanguageCode.lowercased().hasPrefix("zh") ? "CQ 稳定连接" : "CQ Stable Connection"
+}
+
+func cqManagedConnectionSetupStatus(strings: PresentationStrings) -> String {
+    // Until the provisioner and node-side authentication are configured, never
+    // show "Automatic", a checkmark or a working enable switch.
+    return strings.baseLanguageCode.lowercased().hasPrefix("zh") ? "服务待接入" : "Setup required"
+}
+
 private struct CQNetworkManagementEntry: ItemListNodeEntry {
     enum Kind: Equatable {
         case header
         case value
         case proxy
+        case managedSwitch
         case data
         case note
     }
@@ -44,6 +56,9 @@ private struct CQNetworkManagementEntry: ItemListNodeEntry {
             return ItemListSectionHeaderItem(presentationData: presentationData, text: self.title, sectionId: self.section)
         case .value:
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: self.title, label: self.value, sectionId: self.section, style: .blocks, disclosureStyle: .none, action: nil)
+        case .managedSwitch:
+            // No activation until a verified provisioning service is integrated.
+            return ItemListSwitchItem(presentationData: presentationData, systemStyle: .glass, title: self.title, value: false, enableInteractiveChanges: false, enabled: false, sectionId: self.section, style: .blocks, updated: { _ in })
         case .proxy:
             return ItemListDisclosureItem(presentationData: presentationData, systemStyle: .glass, title: self.title, label: self.value, sectionId: self.section, style: .blocks, action: arguments.openProxy)
         case .data:
@@ -151,12 +166,16 @@ public func cqNetworkManagementController(context: AccountContext) -> ViewContro
             .init(stableId: 3, section: 0, theme: theme, kind: .value, title: tr("已配置代理", "Configured proxy"), value: configuredRoute),
             .init(stableId: 4, section: 0, theme: theme, kind: .value, title: tr("代理探测延迟", "Proxy probe"), value: probe),
             .init(stableId: 5, section: 0, theme: theme, kind: .note, title: tr("延迟是已配置代理的检测结果，不代表直连或通话延迟。直连暂不显示延迟。", "Proxy probe time does not measure direct or call latency. Direct latency is not measured.")),
-            .init(stableId: 6, section: 1, theme: theme, kind: .header, title: tr("连接设置", "CONNECTION SETTINGS")),
-            .init(stableId: 7, section: 1, theme: theme, kind: .proxy, title: tr("代理设置", "Proxy settings"), value: ""),
-            .init(stableId: 8, section: 1, theme: theme, kind: .value, title: tr("通话代理", "Call proxy"), value: callProxy),
-            .init(stableId: 9, section: 1, theme: theme, kind: .note, title: tr("仅使用你选择的代理。代理服务运营者可能获取连接的 IP 地址、时间和流量信息；这不是系统 VPN。通话代理设置可在 SOCKS5 代理页管理。", "Only use proxies you trust. Proxy operators may see connection IP addresses, timing and traffic information. This is not a system VPN. Configure call proxy in the SOCKS5 proxy settings.")),
-            .init(stableId: 10, section: 2, theme: theme, kind: .header, title: tr("数据用量", "DATA USAGE")),
-            .init(stableId: 11, section: 2, theme: theme, kind: .data, title: tr("自动下载与流量", "Downloads and data"), value: "")
+            .init(stableId: 6, section: 1, theme: theme, kind: .header, title: tr("CQ 自营服务", "CQ MANAGED SERVICE")),
+            .init(stableId: 7, section: 1, theme: theme, kind: .value, title: cqManagedConnectionTitle(strings: strings), value: cqManagedConnectionSetupStatus(strings: strings)),
+            .init(stableId: 8, section: 1, theme: theme, kind: .managedSwitch, title: tr("自动稳定连接", "Automatic stability")),
+            .init(stableId: 9, section: 1, theme: theme, kind: .note, title: tr("稳定连接是 CQ 自带的服务项目，无法删除或编辑、分享凭据。暂未接入凭据服务；可继续手动使用自己的代理。", "CQ Stable Connection is a built-in service entry. It cannot be deleted, edited or shared. The credential service is not connected yet; you can still use your own proxy.")),
+            .init(stableId: 10, section: 2, theme: theme, kind: .header, title: tr("连接设置", "CONNECTION SETTINGS")),
+            .init(stableId: 11, section: 2, theme: theme, kind: .proxy, title: tr("代理设置", "Proxy settings"), value: ""),
+            .init(stableId: 12, section: 2, theme: theme, kind: .value, title: tr("通话代理", "Call proxy"), value: callProxy),
+            .init(stableId: 13, section: 2, theme: theme, kind: .note, title: tr("仅使用你选择的代理。代理服务运营者可能获取连接的 IP 地址、时间和流量信息；这不是系统 VPN。通话代理设置可在 SOCKS5 代理页管理。", "Only use proxies you trust. Proxy operators may see connection IP addresses, timing and traffic information. This is not a system VPN. Configure call proxy in the SOCKS5 proxy settings.")),
+            .init(stableId: 14, section: 3, theme: theme, kind: .header, title: tr("数据用量", "DATA USAGE")),
+            .init(stableId: 15, section: 3, theme: theme, kind: .data, title: tr("自动下载与流量", "Downloads and data"), value: "")
         ]
         let controllerState = ItemListControllerState(presentationData: ItemListPresentationData(presentationData), title: .text(cqNetworkManagementTitle(strings: strings)), leftNavigationButton: nil, rightNavigationButton: nil, backNavigationButton: ItemListBackButton(title: strings.Common_Back), animateChanges: false)
         let listState = ItemListNodeState(presentationData: ItemListPresentationData(presentationData), entries: entries, style: .blocks, animateChanges: false)
