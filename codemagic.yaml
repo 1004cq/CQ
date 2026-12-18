@@ -132,8 +132,16 @@ workflows:
       groups:
         - cq-device
       ios_signing:
-        distribution_type: app_store
-        bundle_identifier: je.cq.tg
+        provisioning_profiles:
+          - cq-codemagic-main
+          - cq-codemagic-share
+          - cq-codemagic-notification-content
+          - cq-codemagic-notification-service
+          - cq-codemagic-siri
+          - cq-codemagic-widget
+          - cq-codemagic-broadcast
+        certificates:
+          - cq-codemagic-distribution
       vars:
         CM_RECURSIVE_SUBMODULE_INIT: "false"
     scripts:
@@ -275,3 +283,45 @@ workflows:
             rm -rf "$HOME/.cq-ci-device" \
               "$CM_BUILD_DIR/build-input/configuration-repository" \
               "$CM_BUILD_DIR/build-input/configuration-repository-workdir"
+
+  cq-signing-preflight:
+    name: CQ - Verify real iPhone signing (no upload)
+    instance_type: mac_mini_m2
+    max_build_duration: 30
+    integrations:
+      app_store_connect: CQ-Codemagic
+    environment:
+      xcode: "27.1"
+      groups:
+        - cq-device
+      ios_signing:
+        provisioning_profiles:
+          - cq-codemagic-main
+          - cq-codemagic-share
+          - cq-codemagic-notification-content
+          - cq-codemagic-notification-service
+          - cq-codemagic-siri
+          - cq-codemagic-widget
+          - cq-codemagic-broadcast
+        certificates:
+          - cq-codemagic-distribution
+      vars:
+        CM_RECURSIVE_SUBMODULE_INIT: "false"
+    scripts:
+      - name: Verify the selected signing identity and all seven App Store profiles
+        script: |
+          set -euo pipefail
+          test "${CM_BRANCH:-}" = master
+          cd "$CM_BUILD_DIR"
+          umask 077
+          for var in CQ_API_ID CQ_API_HASH CQ_TEAM_ID CQ_APPSTORE_ID APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_PRIVATE_KEY; do
+            test -n "${!var:-}" || { echo "Missing private setting: $var"; exit 1; }
+          done
+          scratch="$(mktemp -d)"
+          trap 'rm -rf "$scratch"' EXIT
+          python3 build-system/CQ/prepare.py testflight --config "$scratch/config.json" \
+            --signing-dir "$scratch/signing" \
+            --profiles-dir "$HOME/Library/MobileDevice/Provisioning Profiles"
+          test "$(find "$scratch/signing/profiles" -name '*.mobileprovision' | wc -l | tr -d '[:space:]')" = 7
+          echo "CQ iPhone signing preflight succeeded: all seven profiles match a local Apple Distribution identity."
+          echo "No app compiled, uploaded or published."
