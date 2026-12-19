@@ -609,7 +609,9 @@ workflows:
           set -euo pipefail
           cd "$CM_BUILD_DIR"
           version="$(python3 -c 'import json; print(json.load(open("versions.json"))["xcode"])')"
-          actual="$(xcodebuild -version | head -n 1)"
+          # Consume all output first: head can close the pipe early under pipefail.
+          xcode_version_output="$(xcodebuild -version)"
+          actual="${xcode_version_output%%$'\n'*}"
           test "$actual" = "Xcode $version" || { echo "Required Xcode $version; found $actual"; exit 1; }
           test "$(uname -m)" = arm64
           xcodebuild -version
@@ -664,7 +666,8 @@ workflows:
               Telegram/Telegram-iOS/CQAppIcon.xcassets
             test -s "$output/Assets.car"
           done
-          grep -A1 'CFBundleDisplayName' Telegram/BUILD | grep -q '<string>CQ</string>'
+          brand_lines="$(grep -A1 'CFBundleDisplayName' Telegram/BUILD)"
+          grep -q '<string>CQ</string>' <<< "$brand_lines"
           echo "CQ preflight succeeded; bundle ID je.cq.tg."
       - name: Install and verify Apple Metal Toolchain
         script: |
