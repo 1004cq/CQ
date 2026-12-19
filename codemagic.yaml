@@ -604,6 +604,60 @@ workflows:
           for var in CQ_API_ID CQ_API_HASH CQ_TEAM_ID CQ_APPSTORE_ID APP_STORE_CONNECT_KEY_IDENTIFIER APP_STORE_CONNECT_ISSUER_ID APP_STORE_CONNECT_PRIVATE_KEY; do
             test -n "${!var:-}" || { echo "Missing private setting: $var"; exit 1; }
           done
+      - name: Validate and normalize App Store Connect key before compilation
+        script: |
+          set -euo pipefail
+          umask 077
+          [[ "$APP_STORE_CONNECT_KEY_IDENTIFIER" =~ ^[A-Za-z0-9]+$ ]]
+          [[ "$APP_STORE_CONNECT_ISSUER_ID" =~ ^[A-Fa-f0-9-]{36}$ ]]
+          keydir="$HOME/.cq-ci-device/asc-key"
+          mkdir -p "$keydir"
+          chmod 700 "$keydir"
+          keyfile="$keydir/AuthKey_$APP_STORE_CONNECT_KEY_IDENTIFIER.p8"
+          python3 - "$keyfile" <<'PY'
+          import base64
+          import binascii
+          import os
+          import pathlib
+          import subprocess
+          import sys
+          # Never echo credential contents, even if malformed.
+          value = os.environ["APP_STORE_CONNECT_PRIVATE_KEY"].strip().strip('"').strip("'")
+          value = value.replace("\\r\\n", "\n").replace("\\n", "\n").replace("\r\n", "\n").strip()
+          data = value.encode("ascii", errors="strict")
+          if not data.startswith(b"-----BEGIN"):
+              try:
+                  data = base64.b64decode(b"".join(data.split()), validate=True)
+              except (ValueError, binascii.Error):
+                  raise SystemExit("ASC key is neither PEM nor valid base64; replace the stored integration key")
+          fmt = "PEM" if data.strip().startswith(b"-----BEGIN") else "DER"
+          out = pathlib.Path(sys.argv[1])
+          result = subprocess.run(["openssl", "pkcs8", "-topk8", "-nocrypt", "-inform", fmt, "-out", str(out)], input=data, capture_output=True)
+          if result.returncode:
+              out.unlink(missing_ok=True)
+              raise SystemExit("ASC key cannot be parsed; replace the stored integration key")
+          out.chmod(0o600)
+          result = subprocess.run(["openssl", "ec", "-in", str(out), "-check", "-noout"], capture_output=True)
+          if result.returncode:
+              out.unlink(missing_ok=True)
+              raise SystemExit("ASC key is not a valid EC private key")
+          print("Canonical P8 key format verified.")
+          PY
+          # Confirm the normalized key and associated identifiers authenticate to Apple.
+          # Suppress the raw response and CLI errors to avoid logging credential details.
+          if ! app-store-connect apps get --private-key "@file:$keyfile" --disable-jwt-cache --json "$CQ_APPSTORE_ID" > "$keydir/app.json" 2> "$keydir/api.log"; then
+            echo "App Store Connect API authentication or permission check failed. Verify the integration's key, ID, issuer and access."
+            exit 1
+          fi
+          python3 - "$keydir/app.json" <<'PY'
+          import json, sys
+          body = json.load(open(sys.argv[1]))
+          app = body.get("data", body)
+          if not isinstance(app, dict) or app.get("attributes", {}).get("bundleId") != "je.cq.tg":
+              raise SystemExit("Authenticated App Store Connect response does not match CQ")
+          print("App Store Connect authentication and CQ bundle ID verified.")
+          PY
+          rm -f "$keydir/app.json" "$keydir/api.log"
       - name: Verify pinned Xcode and architecture
         script: |
           set -euo pipefail
@@ -741,10 +795,11 @@ workflows:
           [[ "$APP_STORE_CONNECT_KEY_IDENTIFIER" =~ ^[A-Za-z0-9]+$ ]]
           umask 077
           output="$HOME/.cq-ci-device"
-          keydir="$(mktemp -d "$output/asc-key.XXXXXX")"
+          keydir="$output/asc-key"
           trap 'rm -rf "$keydir"' EXIT
           keyfile="$keydir/AuthKey_$APP_STORE_CONNECT_KEY_IDENTIFIER.p8"
-          printf '%s\n' "$APP_STORE_CONNECT_PRIVATE_KEY" > "$keyfile"
+          test -s "$keyfile"
+          openssl ec -in "$keyfile" -check -noout >/dev/null 2>&1
           unset APP_STORE_CONNECT_PRIVATE_KEY CQ_API_ID CQ_API_HASH
           # Assemble the signed Bazel application into an iOS xcarchive.
           archive="$output/CQ.xcarchive"
